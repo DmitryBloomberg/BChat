@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 export const CAN_PREVIEW = /\.(html?|svg|docx|xlsx)$/i;
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
 // политика идёт после doctype, иначе страница отрисуется в режиме совместимости
-const safe = (html) => {
+export const safe = (html) => {
   const doctype = html.match(/^\s*<!doctype[^>]*>/i)?.[0] ?? "<!doctype html>";
   return doctype + CSP + html.replace(/^\s*<!doctype[^>]*>/i, "");
 };

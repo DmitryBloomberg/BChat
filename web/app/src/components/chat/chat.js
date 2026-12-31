@@ -3,6 +3,7 @@ import Star3D from "./Star3D.js";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer, { rich, firstPage } from "./Answer.js";
 import Preview, { CAN_PREVIEW } from "./Preview.js";
+import Prompts, { PROMPTS } from "./Prompts.js";
 import { api } from "../../api";
 import logo from "./logo.png";
 import "./style.css";
@@ -10,7 +11,6 @@ import "./style.css";
 const MAX_BYTES = 20 * 1024 * 1024; // на одно сообщение
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const TABLE = /\.(xlsx|csv|tsv)$/i;
-const IDEAS = ["Придумай идею для проекта", "Объясни, что такое React", "Помоги написать письмо"];
 const toBase64 = (file) => new Promise((done, fail) => {
   const r = new FileReader();
   r.onload = () => done(r.result.split(",")[1]);
@@ -31,6 +31,18 @@ export default function ChatPage({ me, onLogout }) {
   const input = useRef(null);
   const [files, setFiles] = useState([]);
   const picker = useRef(null);
+  const [prompt, setPrompt] = useState(null); // номер промта в открытом окне
+  const take = (value) => {
+    const next = text.trim() ? `${text}\n\n${value}` : value;
+    setText(next); setPrompt(null);
+    // выделяем место для темы, чтобы сразу начать печатать
+    setTimeout(() => {
+      const from = next.lastIndexOf("[напишите тему]");
+      input.current.focus();
+      input.current.setSelectionRange(from, from + "[напишите тему]".length);
+      input.current.scrollTop = 0;
+    });
+  };
   const [preview, setPreview] = useState(null); // файл в правой панели
   const attach = (added) => {
     if ([...files, ...added].reduce((n, f) => n + f.size, 0) > MAX_BYTES) return setError("Файлы в одном сообщении: не больше 20 МБ");
@@ -62,7 +74,7 @@ export default function ChatPage({ me, onLogout }) {
   useEffect(() => { api("models").then(setAll, (e) => setError(e.message)); }, []);
   const change = (next) => { setSettings(next); api("settings", next).catch((e) => setError(e.message)); };
   useEffect(() => {
-    list.current.scrollTop = list.current.scrollHeight;
+    list.current.scrollTop = messages.length ? list.current.scrollHeight : 0;
   }, [active, messages.length, error]);
 
   // поле растёт вместе с текстом, предел задан в CSS через max-height
@@ -106,7 +118,7 @@ export default function ChatPage({ me, onLogout }) {
   };
 
   useEffect(() => {
-    const esc = (e) => { if (e.key === "Escape") { setMenu(false); setPreview(null); } };
+    const esc = (e) => { if (e.key === "Escape") { setMenu(false); setPreview(null); setPrompt(null); } };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
@@ -135,6 +147,7 @@ export default function ChatPage({ me, onLogout }) {
             <img src={logo} alt="" className="chat-title-logo" />
             Butovsky Ai-Chat
           </h1>
+          <button type="button" className="chat-prompts" onClick={() => setPrompt(0)}>Промты</button>
           <span className="chat-badge">
             <img src={model.logo} alt="" />
             <select aria-label="Модель" value={settings.model} onChange={(e) => change({ ...settings, model: e.target.value })}>
@@ -149,10 +162,14 @@ export default function ChatPage({ me, onLogout }) {
             <div className="chat-empty">
               <img className="chat-logo" src={model.logo} alt={model.name} />
               <p>О чём поговорим?</p>
-              {IDEAS.map((idea, i) => (
-                <button type="button" key={idea} style={{ animationDelay: `${150 + i * 100}ms` }}
-                  onClick={() => send(idea)}>{idea}</button>
-              ))}
+              <div className="prompt-cards">
+                {PROMPTS.map((p, i) => (
+                  <button type="button" key={p.name} onClick={() => setPrompt(i)}>
+                    <i style={{ background: p.bg, borderColor: p.accent }} />
+                    <span>{p.name}<small>Презентация HTML</small></span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           {messages.map((m, i) => (
@@ -210,9 +227,14 @@ export default function ChatPage({ me, onLogout }) {
             <textarea ref={input} rows={1} value={text} placeholder="Напишите сообщение" aria-label="Сообщение"
               onChange={(e) => setText(e.target.value)} onKeyDown={keyDown} />
           </div>
-          <button className="chat-send" aria-label="Отправить" disabled={busy || (!text.trim() && !files.length)}>Отправить</button>
+          <button className="chat-send" aria-label="Отправить" title="Отправить" disabled={busy || (!text.trim() && !files.length)}>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
+            </svg>
+          </button>
         </form>
       </section>
+      {prompt !== null && <Prompts start={prompt} onTake={take} onClose={() => setPrompt(null)} />}
       {shown && <Preview key={shown.id ?? shown.name + shown.code} file={shown} onClose={() => setPreview(null)} />}
 
     </main>

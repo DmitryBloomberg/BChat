@@ -7,7 +7,7 @@ body { margin:0; }
   border-radius:10px; padding:8px 12px; cursor:pointer; }
 .chat button:hover:not(:disabled) { background:#ffffff0f; }
 .chat button:disabled { opacity:.35; cursor:default; }
-.chat button:focus-visible, .chat textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.chat button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .chat h2 { margin:0 0 6px; font-size:12px; font-weight:500; color:var(--muted); }
 
 .side { display:flex; flex-direction:column; gap:14px; min-height:0; padding:16px 12px; overflow-y:auto;
@@ -60,7 +60,6 @@ body { margin:0; }
 
 .chat-form { display:flex; align-items:flex-end; gap:8px; width:min(100% - 24px,720px); margin:8px auto 16px;
   padding:6px; border:1px solid var(--line); border-radius:18px; background:#000; }
-.chat-form:focus-within { border-color:var(--accent); }
 .chat-input { flex:1; min-width:0; display:flex; }
 .chat-input textarea { flex:1; min-width:0; height:40px; max-height:min(160px,30vh); resize:none; padding:8px 10px;
   border:0; outline:0; background:none; color:inherit; font:16px/1.5 system-ui,sans-serif; scrollbar-width:none; }
@@ -184,8 +183,6 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
 @media (max-width:480px) {
   .chat-service { display:none; }
   .chat-form { width:calc(100% - 16px); margin:4px auto 8px; gap:4px; }
-  .chat .chat-send { width:44px; padding:0; font-size:0; }
-  .chat .chat-send::after { content:"↑"; font-size:20px; }
 }
 
 .code-file{margin:8px 0;border:1px solid #ffffff33;border-radius:10px;overflow:hidden;white-space:normal}
@@ -226,3 +223,37 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
   .chat.with-preview { grid-template-columns:260px minmax(0,1fr); }
 }
 @media (max-width:760px) { .chat.with-preview { grid-template-columns:minmax(0,1fr); } }
+
+/* поле ввода без цветной обводки */
+.chat .chat-input textarea, .chat .chat-input textarea:focus { outline:none; box-shadow:none; }
+.chat .chat-form .chat-attach:focus-visible { outline-color:#ffffff80; }
+.chat .chat-send { display:grid; place-items:center; flex-shrink:0; width:40px; padding:0; border-radius:50%; }
+@media (pointer:coarse) { .chat .chat-send { width:44px; } }
+
+/* промты */
+.chat .chat-prompts { border-color:var(--line); }
+.chat-empty { flex-shrink:0; }
+.prompt-cards { display:grid; grid-template-columns:repeat(2,minmax(0,220px)); gap:10px; }
+.chat .prompt-cards button { display:flex; align-items:center; gap:10px; text-align:left; border-color:var(--line); }
+.prompt-cards i { width:36px; height:26px; flex-shrink:0; border-radius:5px; border-bottom:4px solid; }
+.prompt-cards small { display:block; color:var(--muted); font-size:12px; }
+.prompts { position:fixed; inset:0; z-index:6; display:grid; place-items:center; padding:16px; background:#000c; }
+.prompts-box { position:relative; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); grid-template-rows:minmax(0,1fr);
+  width:min(1200px,100%); height:min(720px,100%); border:1px solid var(--line); border-radius:18px; overflow:hidden; background:#0c0c0e; }
+.prompts-left { display:flex; flex-direction:column; gap:12px; min-height:0; padding:16px; }
+.prompts-left nav { display:flex; flex-wrap:wrap; gap:6px; }
+.chat .prompts nav button { border-color:var(--line); }
+.chat .prompts nav button[aria-pressed="true"] { background:#f4f4f5; color:#000; }
+.prompts-left pre { flex:1; min-height:0; margin:0; overflow:auto; white-space:pre-wrap; font:14px/1.6 system-ui,sans-serif; }
+.chat .prompts-take { background:#f4f4f5; color:#000; font-weight:600; }
+.chat .prompts-take:hover { background:#fff; }
+.prompts-box iframe { width:100%; height:100%; border:0; }
+.chat .prompts-close { position:absolute; top:8px; right:8px; background:#000a; color:#fff; }
+@media (max-width:760px) {
+  .prompts { padding:6px; }
+  .prompts-box { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 40%; height:100%; }
+  .prompts-box iframe { grid-row:2; }
+  .prompts-close { z-index:1; }
+  .prompts-left { padding-top:56px; }
+  .prompt-cards { grid-template-columns:minmax(0,240px); }
+}
