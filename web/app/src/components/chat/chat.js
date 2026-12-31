@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Star3D from "./Star3D.js";
 import Sidebar, { look } from "./Sidebar.js";
-import Answer from "./Answer.js";
+import Answer, { rich } from "./Answer.js";
 import { api } from "../../api";
 import logo from "./logo.png";
 import "./style.css";
@@ -160,7 +160,7 @@ export default function ChatPage({ me, onLogout }) {
                 </div>
               )}
               {m.think && <details><summary>Размышления</summary>{m.think}</details>}
-              {m.role === "assistant" ? <Answer text={m.content} /> : m.content}
+              {m.role === "assistant" ? <Answer text={m.content} /> : rich(m.content)}
             </div>
           ))}
           {wait && wait.id === active && (

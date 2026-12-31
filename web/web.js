@@ -1,5 +1,6 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ExcelJS = require('./app/node_modules/exceljs');
+const build_files = require('./docs');
 const root = path.join(__dirname, '..');
 try { for (const l of fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n')) {
   const m = l.match(/^(\w+)=(.*)$/); if (m) process.env[m[1]] ??= m[2].trim(); } } catch {}
@@ -71,7 +72,7 @@ async function tables(file) {
   const book = new ExcelJS.Workbook(); await book.xlsx.load(buf);
   return book.worksheets.map(s => {
     const rows = [];
-    s.eachRow(r => rows.push(Array.from({ length: s.columnCount }, (_, i) => {
+    s.eachRow({ includeEmpty: true }, r => rows.push(Array.from({ length: s.columnCount }, (_, i) => {
       const c = r.getCell(i + 1), v = c.value?.result ?? c.value;
       return v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === 'number' ? String(v) : c.text;
     })));
@@ -110,7 +111,14 @@ async function smart(url, body) {
   if (!res.ok) throw fail(`SmartAPI ответил ${res.status}: ${text.slice(0, 200)}`, 502);
   try { return JSON.parse(text); } catch { throw fail('SmartAPI вернул не JSON. Проверьте SMARTAPI_URL', 502); }
 }
-const SYSTEM = 'Значения в таблицах заменены выдуманными. Не считай итоги и не делай выводов о величинах по этим числам: для расчётов напиши код, который читает data1.csv, data2.csv и т. д. Любой код помещай в блоки ``` с указанием языка.';
+const SYSTEM = [
+  'Значения в таблицах заменены выдуманными. Не считай итоги и не делай выводов о величинах по этим числам: для расчётов в Excel используй формулы.',
+  'Ты умеешь создавать файлы: пользователь получит их для скачивания. Не говори, что не можешь отправить файл. Жирный текст оформляй как **текст**.',
+  'Excel: блок ```xlsx Название, внутри только JSON {"sheets":[{"name":"Лист","rows":[["Заголовок","Сумма"],["Текст",100],["Итого","=SUM(B2:B2)"]]}]}. Формулы на английском, начинаются с =.',
+  'Заполнить присланную таблицу .xlsx: блок ```xlsx Название с JSON {"fill":"data1","cells":{"B2":"значение"}}. Строка 1 в dataN.csv это строка 1 на листе, первая колонка это A.',
+  'Word: блок ```docx Название, внутри обычный текст: заголовки #, списки -, **жирный**, таблицы | a | b |. Без блоков кода внутри.',
+  'Другие текстовые файлы (txt, csv, html, py и т. д.): блок ```расширение Название, внутри содержимое файла. PDF и PowerPoint создавать нельзя.',
+].join('\n');
 const view = c => ({ id: c.id, title: c.title, messages: c.messages.map(({ sent, ...m }) => m) });
 const busy = new Set();
 
@@ -151,6 +159,7 @@ async function api(req, res, url, body, user, token) {
 
   if (busy.has(user.email)) throw fail('Дождитесь предыдущего ответа', 429);
   busy.add(user.email);
+  let saved = false, incoming = [];
   try {
     const old = user.data.chats.find(c => c.id === body.id);
     const chat = structuredClone(old || { id: body.id, title: '', messages: [], map: {}, count: 0 });
@@ -160,13 +169,16 @@ async function api(req, res, url, body, user, token) {
       const name = String(f.name || 'file').slice(0, 200), data = String(f.data || '');
       return { name, data, id: crypto.randomBytes(16).toString('hex'), buf: Buffer.from(data, 'base64') };
     });
+    incoming = files;
     if (!content && !files.length) throw fail('Пустое сообщение');
     if ([...stored(user.data.chats), ...files.map(f => ({ size: f.buf.length }))].reduce((n, f) => n + f.size, 0) > QUOTA)
       throw fail('Место для файлов закончилось: удалите старые чаты', 413);
 
     // Модели передаются только таблицы (с подменой значений). Остальные файлы остаются на сервере.
     let attached = '';
-    for (const file of files.filter(f => TABLE.test(f.name))) for (const [head = [], ...rows] of await tables(file)) {
+    chat.tables ||= {}; // dataN -> присланный .xlsx, чтобы его можно было заполнить
+    for (const file of files.filter(f => TABLE.test(f.name))) for (const [sheet, [head = [], ...rows]] of (await tables(file)).entries()) {
+      if (/\.xlsx$/i.test(file.name)) chat.tables[`data${chat.count + 1}`] = { id: file.id, sheet };
       const fakes = rows.map(r => r.map(v => fake(chat.map, used, v)));
       const out = [head, ...fakes.slice(0, 200)].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
       attached += `\n\ndata${++chat.count}.csv (строк всего: ${rows.length}, показано до 200):\n${out}`;
@@ -184,13 +196,28 @@ async function api(req, res, url, body, user, token) {
       const msg = r.choices?.[0]?.message;
       if (!msg?.content) throw fail('Модель вернула пустой ответ', 502);
       const think = msg.reasoning_content || msg.reasoning || '';
+      const template = name => {
+        const t = chat.tables[String(name).replace(/\.csv$/i, '')];
+        if (!t) return null;
+        const fresh = files.find(f => f.id === t.id);
+        return { sheet: t.sheet, path: fresh ? fresh.tmp : path.join(filesDir, t.id) };
+      };
+      // присланные сейчас таблицы нужны на диске до того, как модель попросит их заполнить
+      for (const f of files) { f.tmp = path.join(filesDir, f.id); fs.writeFileSync(f.tmp, f.buf, { mode: 0o600 }); }
+      const made = await build_files(msg.content, t => unmask(t, chat.map), template);
+      const output = made.files.map(f => ({ ...f, id: crypto.randomBytes(16).toString('hex') }));
+      for (const f of output) fs.writeFileSync(path.join(filesDir, f.id), f.buf, { mode: 0o600 });
       chat.messages.push({ role: 'assistant', model: body.model, sent: msg.content,
-        content: unmask(msg.content, chat.map), think: unmask(String(think), chat.map) });
+        content: made.text, think: unmask(String(think), chat.map),
+        files: output.map(f => ({ id: f.id, name: f.name, size: f.buf.length })) });
     }
     for (const f of files) fs.writeFileSync(path.join(filesDir, f.id), f.buf, { mode: 0o600 });
-    user.data.chats = [chat, ...user.data.chats.filter(c => c.id !== chat.id)]; save();
+    user.data.chats = [chat, ...user.data.chats.filter(c => c.id !== chat.id)]; save(); saved = true;
     return view(chat);
-  } finally { busy.delete(user.email); }
+  } finally {
+    busy.delete(user.email);
+    if (!saved) for (const f of incoming) fs.rmSync(path.join(filesDir, f.id), { force: true });
+  }
 }
 
 const build = path.join(__dirname, 'app', 'build');
