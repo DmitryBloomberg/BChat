@@ -195,3 +195,12 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
 .model-search,.chat-badge select{background:#14142a;color:#fff;border:1px solid #ffffff33;border-radius:8px;padding:6px;max-width:100%}
 .model-list{max-height:180px;overflow:auto}
 .model-list label{display:flex;gap:8px;padding:4px 0;font-size:13px;word-break:break-all}
+
+/* таблицы, формулы и разметка в ответах */
+.md { white-space:normal; }
+.md > * { margin:0 0 10px; }
+.md h1, .md h2, .md h3 { font-size:17px; font-weight:600; color:inherit; margin:14px 0 8px; }
+.md-table, .md .katex-display, .md pre { max-width:100%; overflow-x:auto; overflow-y:hidden; }
+.md table { border-collapse:collapse; font-size:14px; }
+.md th, .md td { border:1px solid #ffffff33; padding:6px 12px; text-align:left; vertical-align:top; overflow-wrap:normal; }
+.md th { background:#ffffff12; }

@@ -1,6 +1,6 @@
 // Превращает блоки ```xlsx и ```docx из ответа модели в настоящие файлы.
 const ExcelJS = require('./app/node_modules/exceljs');
-const D = require('./app/node_modules/docx');
+let D; // загружается при первом Word-файле: без библиотеки чат продолжает отвечать
 
 const BLOCK = /```(xlsx|docx)[ \t]*([^\n]*)\n([\s\S]*?)```/g;
 
@@ -49,6 +49,7 @@ const runs = (text, bold) => text.split(/\*\*(.+?)\*\*/).map((t, i) => new D.Tex
 const row = line => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
 
 async function word(source, unmask) {
+  D ||= require('./app/node_modules/docx');
   const lines = unmask(source).split(/\r?\n/), body = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
