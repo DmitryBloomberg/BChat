@@ -1,6 +1,7 @@
 import claudeLogo from "./claude.png";
 import qwenLogo from "./qwen.png";
 import deepseekLogo from "./deepseek.png";
+import logo from "./logo.png";
 
 export const SERVICES = [
   { id: "openrouter", name: "OpenRouter" },
@@ -17,10 +18,7 @@ export default function Sidebar({ open, chats, active, pending, settings, onSett
   return (
     <aside className={`side ${open ? "open" : ""}`}>
       <div className="brand">
-        <svg viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="9" fill="#fff" />
-          <path d="M11 8h7a4 4 0 0 1 1.6 7.7A4.3 4.3 0 0 1 18.5 24H11V8zm3.2 2.8v3.6h3.4a1.8 1.8 0 0 0 0-3.6h-3.4zm0 6.2v4.200h4a2.100 2.100 0 0 0 0-4.200h-4z" fill="#000" />
-        </svg>
+        <img src={logo} alt="" aria-hidden="true" />
         <strong>Butovsky Ai-Chat</strong>
       </div>
 
@@ -72,3 +70,4 @@ export default function Sidebar({ open, chats, active, pending, settings, onSett
     </aside>
   );
 }
+

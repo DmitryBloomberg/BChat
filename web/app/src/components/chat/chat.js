@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Star3D from "./Star3D.js";
 import Sidebar, { SERVICES, MODELS } from "./Sidebar.js";
 import Presentation from "./Presentation.js";
+import logo from "./logo.png";
 import "./style.css";
 
 const TRIGGER = /презентаци/i; // «презентация», «презентацию» и т. д.
@@ -99,11 +100,19 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
   };
 
   const keyDown = (e) => {
+    // на сенсорной клавиатуре Enter переносит строку, отправка кнопкой
+    if (window.matchMedia?.("(pointer: coarse)").matches) return;
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       send(text);
     }
   };
+
+  useEffect(() => {
+    const esc = (e) => { if (e.key === "Escape") { setMenu(false); setDeck(false); } };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
 
   const select = (id) => { setActive(id); setMenu(false); };
   const remove = (id) => {
@@ -122,9 +131,12 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
         <header className="chat-head">
           <button type="button" className="chat-menu" aria-label="История и настройки"
             onClick={() => setMenu(true)}>☰</button>
-          <h1>Butovsky Ai-Chat</h1>
+          <h1 className="chat-title">
+            <img src={logo} alt="" className="chat-title-logo" />
+            Butovsky Ai-Chat
+          </h1>
           <span className="chat-badge">
-            <img src={model.logo} alt="" />{model.name} в {service.name}
+            <img src={model.logo} alt="" />{model.name}<span className="chat-service">&nbsp;в {service.name}</span>
           </span>
         </header>
 
@@ -186,7 +198,7 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
             <textarea ref={input} rows={1} value={text} placeholder="Напишите сообщение" aria-label="Сообщение"
               onChange={(e) => type(e.target.value)} onKeyDown={keyDown} />
           </div>
-          <button className="chat-send" disabled={busy || (!text.trim() && !files.length)}>Отправить</button>
+          <button className="chat-send" aria-label="Отправить" disabled={busy || (!text.trim() && !files.length)}>Отправить</button>
         </form>
       </section>
 

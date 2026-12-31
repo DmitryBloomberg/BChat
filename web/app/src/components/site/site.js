@@ -106,7 +106,7 @@ function Site() {
         </section>
 
         <section className="window" aria-label="Пример работы чата">
-          <div className="chat">
+          <div className="demo-chat">
             <p className="me"><span className="tag">аналистика_финансов.xls</span>Проанализируй аналитику и сделай красивую презентацию в формате HTML</p>
             <p>Изучаю аналитику и готовлю презентацию с диаграммами и схемами.</p>
             <p className="me">Добавь 10+ слайдов</p>
