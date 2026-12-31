@@ -3,11 +3,12 @@ import Star3D from "./Star3D.js";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer from "./Answer.js";
 import { api } from "../../api";
-import Presentation from "./Presentation.js";
 import logo from "./logo.png";
 import "./style.css";
 
-const TRIGGER = /презентаци/i; // «презентация», «презентацию» и т. д.
+const MAX_BYTES = 20 * 1024 * 1024; // на одно сообщение
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+const TABLE = /\.(xlsx|csv|tsv)$/i;
 const IDEAS = ["Придумай идею для проекта", "Объясни, что такое React", "Помоги написать письмо"];
 const toBase64 = (file) => new Promise((done, fail) => {
   const r = new FileReader();
@@ -27,10 +28,29 @@ export default function ChatPage({ me, onLogout }) {
   const [menu, setMenu] = useState(false);
   const list = useRef(null);
   const input = useRef(null);
-  const [deck, setDeck] = useState(false);
   const [files, setFiles] = useState([]);
   const picker = useRef(null);
-  const attach = (added) => setFiles((old) => [...old, ...added]);
+  const attach = (added) => {
+    if ([...files, ...added].reduce((n, f) => n + f.size, 0) > MAX_BYTES) return setError("Файлы в одном сообщении: не больше 20 МБ");
+    setError("");
+    setFiles((old) => [...old, ...added]);
+  };
+
+  // Ctrl+V в любом месте чата прикрепляет файлы; обычный текст вставляется как раньше
+  useEffect(() => {
+    const paste = (e) => {
+      const data = e.clipboardData;
+      const added = Array.from(data?.files ?? []);
+      if (!added.length) return;
+      // ячейки Excel и фрагменты Word приходят с картинкой-копией: тогда вставляем текст
+      const rich = data.types.includes("text/html") || data.types.includes("text/rtf");
+      if (rich && data.getData("text/plain") && added.every((f) => f.name === "image.png")) return;
+      e.preventDefault();
+      attach(added);
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  });
 
   const busy = Boolean(wait);
   const saved = chats.find((c) => c.id === active)?.messages ?? [];
@@ -50,19 +70,13 @@ export default function ChatPage({ me, onLogout }) {
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
 
-  // открываем один раз, когда слово появилось: закрытая панель не выскакивает на каждой букве
-  const type = (value) => {
-    if (TRIGGER.test(value) && !TRIGGER.test(text)) setDeck(true);
-    setText(value);
-  };
-
   const send = async (value) => {
     const content = value.trim();
     if ((!content && !files.length) || busy) return;
-    if (!settings.model) return setError("Сначала отметьте модель в боковой панели");
+    if (!settings.model && (content || files.some((f) => TABLE.test(f.name)))) return setError("Сначала отметьте модель в боковой панели");
     const id = active ?? Date.now().toString(36);
     const attached = files;
-    setWait({ id, message: { role: "user", content, files: files.map((f) => f.name) } });
+    setWait({ id, message: { role: "user", content, files: files.map((f) => ({ name: f.name })) } });
     setActive(id); setText(""); setFiles([]); setError("");
     try {
       const data = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await toBase64(f) })));
@@ -85,7 +99,7 @@ export default function ChatPage({ me, onLogout }) {
   };
 
   useEffect(() => {
-    const esc = (e) => { if (e.key === "Escape") { setMenu(false); setDeck(false); } };
+    const esc = (e) => { if (e.key === "Escape") { setMenu(false); } };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
@@ -135,7 +149,16 @@ export default function ChatPage({ me, onLogout }) {
           {messages.map((m, i) => (
             <div key={`${active}-${i}`} className={`chat-msg ${m.role}`}
               data-from={m.model}>
-              {m.files?.map((name, n) => <span className="chat-file" key={n}>{name}</span>)}
+              {m.files?.length > 0 && (
+                <div className="chat-attached">
+                  {m.files.map((f, n) => !f.id
+                    ? <span className="chat-file" key={n}>{f.name ?? f}</span>
+                    : <a className="chat-file" key={f.id} href={`/api/file/${f.id}`} download={f.name} title={`Скачать «${f.name}»`}>
+                        {IMAGE.test(f.name) && <img src={`/api/file/${f.id}`} alt="" />}
+                        <span>⬇ {f.name}</span>
+                      </a>)}
+                </div>
+              )}
               {m.think && <details><summary>Размышления</summary>{m.think}</details>}
               {m.role === "assistant" ? <Answer text={m.content} /> : m.content}
             </div>
@@ -163,7 +186,7 @@ export default function ChatPage({ me, onLogout }) {
               ))}
             </ul>
           )}
-          <input ref={picker} type="file" multiple hidden accept=".xlsx,.csv,.tsv"
+          <input ref={picker} type="file" multiple hidden
             onChange={(e) => { attach(Array.from(e.target.files)); e.target.value = ""; }} />
           <button type="button" className="chat-attach" aria-label="Прикрепить файл" title="Прикрепить файл"
             onClick={() => picker.current.click()}>
@@ -174,13 +197,12 @@ export default function ChatPage({ me, onLogout }) {
           </button>
           <div className="chat-input">
             <textarea ref={input} rows={1} value={text} placeholder="Напишите сообщение" aria-label="Сообщение"
-              onChange={(e) => type(e.target.value)} onKeyDown={keyDown} />
+              onChange={(e) => setText(e.target.value)} onKeyDown={keyDown} />
           </div>
           <button className="chat-send" aria-label="Отправить" disabled={busy || (!text.trim() && !files.length)}>Отправить</button>
         </form>
       </section>
 
-      <Presentation open={deck} onClose={() => setDeck(false)} />
     </main>
   );
 }

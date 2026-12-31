@@ -67,13 +67,6 @@ body { margin:0; }
 .chat .chat-send { height:40px; background:#f4f4f5; color:#000; }
 .chat .chat-send:hover:not(:disabled) { background:#fff; }
 
-.deck { position:absolute; z-index:4; top:0; bottom:0; right:0; width:min(360px,100%); display:flex; flex-direction:column;
-  gap:12px; padding:16px; background:#000; border-left:1px solid var(--line); transform:translateX(100%); visibility:hidden; }
-.deck.open { transform:none; visibility:visible; }
-.deck header, .deck footer { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-.deck footer button { flex:1; }
-.deck article { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; justify-content:safe center; line-height:1.6; }
-.deck h3 { font-size:22px; }
 .side-shade { display:none; }
 
 @media (max-width:760px) {
@@ -89,7 +82,7 @@ body { margin:0; }
   .chat-empty p { display:none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .side, .deck { transition:transform .25s, visibility .25s; }
+  .side { transition:transform .25s, visibility .25s; }
 }
 
 .chat-title {
@@ -164,7 +157,10 @@ body { margin:0; }
 .chat-files { display:flex; flex-wrap:wrap; gap:6px; width:100%; max-height:96px; overflow-y:auto; margin:0; padding:2px; list-style:none; }
 .chat-file { display:inline-flex; align-items:center; gap:4px; max-width:100%; padding:4px 10px; border-radius:8px;
   border:1px solid var(--line); font-size:13px; overflow-wrap:anywhere; }
-.chat-msg .chat-file { display:flex; width:fit-content; margin-bottom:6px; }
+.chat-attached { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; white-space:normal; }
+a.chat-file { flex-direction:column; align-items:flex-start; color:inherit; text-decoration:none; }
+a.chat-file:hover { border-color:var(--accent); }
+a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; border-radius:6px; }
 .chat .chat-file button { padding:0 4px; }
 .chat .chat-attach { display:grid; place-items:center; width:40px; height:40px; padding:0; flex-shrink:0; }
 /* Адаптация: высота экрана, вырезы, касания */
@@ -190,7 +186,6 @@ body { margin:0; }
   .chat-form { width:calc(100% - 16px); margin:4px auto 8px; gap:4px; }
   .chat .chat-send { width:44px; padding:0; font-size:0; }
   .chat .chat-send::after { content:"↑"; font-size:20px; }
-  .deck { width:100%; border-left:0; padding-top:max(16px,env(safe-area-inset-top)); }
 }
 
 .code-file{margin:8px 0;border:1px solid #ffffff33;border-radius:10px;overflow:hidden;white-space:normal}

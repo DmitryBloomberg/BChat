@@ -4,10 +4,44 @@ const root = path.join(__dirname, '..');
 try { for (const l of fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n')) {
   const m = l.match(/^(\w+)=(.*)$/); if (m) process.env[m[1]] ??= m[2].trim(); } } catch {}
 const { SMARTAPI_KEY, SMARTAPI_URL = 'https://smartapi.pro/v1', PORT = 3000, ALLOW_REGISTRATION = '1' } = process.env;
-const dbFile = path.join(root, 'data', 'db.json');
-fs.mkdirSync(path.dirname(dbFile), { recursive: true });
-const db = fs.existsSync(dbFile) ? JSON.parse(fs.readFileSync(dbFile)) : { users: {}, sessions: {} };
-const save = () => { fs.writeFileSync(dbFile + '.tmp', JSON.stringify(db), { mode: 0o600 }); fs.renameSync(dbFile + '.tmp', dbFile); };
+const dataDir = path.join(root, 'data');
+const dbFile = path.join(dataDir, 'db.json'), bakFile = dbFile + '.bak';
+const filesDir = path.join(dataDir, 'files'), backupDir = path.join(dataDir, 'backups');
+for (const d of [filesDir, backupDir]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+// Учётные записи: если основной файл повреждён, берём копию. Пустой базой поверх старой не пишем никогда.
+function load() {
+  const present = [dbFile, bakFile].filter(f => fs.existsSync(f));
+  for (const f of present) {
+    try {
+      const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (!data.users || !data.sessions) continue;
+      if (f !== dbFile) {
+        if (fs.existsSync(dbFile)) fs.renameSync(dbFile, `${dbFile}.broken-${Date.now()}`);
+        console.error('db.json повреждён или отсутствует, восстановлен из db.json.bak');
+      }
+      return data;
+    } catch (e) { console.error(`Не удалось прочитать ${f}: ${e.message}`); }
+  }
+  if (present.length) throw new Error('База пользователей повреждена. Восстановите data/db.json из data/backups');
+  return { users: {}, sessions: {} };
+}
+const db = load();
+const save = () => {
+  const fd = fs.openSync(dbFile + '.tmp', 'w', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(db)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  if (fs.existsSync(dbFile)) fs.copyFileSync(dbFile, bakFile);
+  fs.renameSync(dbFile + '.tmp', dbFile);
+  // одна копия в день, храним 14 последних
+  const daily = path.join(backupDir, `db-${new Date().toISOString().slice(0, 10)}.json`);
+  if (!fs.existsSync(daily)) {
+    fs.copyFileSync(dbFile, daily);
+    for (const old of fs.readdirSync(backupDir).sort().slice(0, -14)) fs.rmSync(path.join(backupDir, old));
+  }
+};
+const TABLE = /\.(xlsx|csv|tsv)$/i;
+const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const QUOTA = 500 * 1024 * 1024; // место под файлы на одного пользователя
+const stored = chats => chats.flatMap(c => c.messages.flatMap(m => m.files || [])).filter(f => f.id);
 const fail = (message, code = 400) => Object.assign(new Error(message), { code });
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hash = (p, salt) => crypto.scryptSync(p, salt, 64).toString('hex');
@@ -34,7 +68,6 @@ async function tables(file) {
     let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1251').decode(buf); }
     return [csv(text.replace(/^\uFEFF/, ''))];
   }
-  if (!/\.xlsx$/i.test(file.name)) throw fail('Принимаются только таблицы .xlsx, .csv и .tsv: другие файлы нельзя обезличить');
   const book = new ExcelJS.Workbook(); await book.xlsx.load(buf);
   return book.worksheets.map(s => {
     const rows = [];
@@ -108,7 +141,12 @@ async function api(req, res, url, body, user, token) {
   if (route === 'GET /api/me') return { email: user.email, models: user.data.models, model: user.data.model, chats: user.data.chats.map(view) };
   if (route === 'GET /api/models') { const r = await smart('/models'); return (r.data || r).map(m => m.id).sort(); }
   if (route === 'POST /api/settings') { user.data.models = body.models; user.data.model = body.model; save(); return {}; }
-  if (route === 'POST /api/delete') { user.data.chats = user.data.chats.filter(c => c.id !== body.id); save(); return {}; }
+  if (route === 'POST /api/delete') {
+    const gone = stored(user.data.chats.filter(c => c.id === body.id));
+    user.data.chats = user.data.chats.filter(c => c.id !== body.id); save();
+    for (const f of gone) fs.rmSync(path.join(filesDir, f.id), { force: true });
+    return {};
+  }
   if (route !== 'POST /api/chat') throw fail('Не найдено', 404);
 
   if (busy.has(user.email)) throw fail('Дождитесь предыдущего ответа', 429);
@@ -117,23 +155,39 @@ async function api(req, res, url, body, user, token) {
     const old = user.data.chats.find(c => c.id === body.id);
     const chat = structuredClone(old || { id: body.id, title: '', messages: [], map: {}, count: 0 });
     const used = new Set(Object.values(chat.map));
+    const content = String(body.content || '');
+    const files = (body.files || []).map(f => {
+      const name = String(f.name || 'file').slice(0, 200), data = String(f.data || '');
+      return { name, data, id: crypto.randomBytes(16).toString('hex'), buf: Buffer.from(data, 'base64') };
+    });
+    if (!content && !files.length) throw fail('Пустое сообщение');
+    if ([...stored(user.data.chats), ...files.map(f => ({ size: f.buf.length }))].reduce((n, f) => n + f.size, 0) > QUOTA)
+      throw fail('Место для файлов закончилось: удалите старые чаты', 413);
+
+    // Модели передаются только таблицы (с подменой значений). Остальные файлы остаются на сервере.
     let attached = '';
-    for (const file of body.files || []) for (const [head = [], ...rows] of await tables(file)) {
+    for (const file of files.filter(f => TABLE.test(f.name))) for (const [head = [], ...rows] of await tables(file)) {
       const fakes = rows.map(r => r.map(v => fake(chat.map, used, v)));
       const out = [head, ...fakes.slice(0, 200)].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
       attached += `\n\ndata${++chat.count}.csv (строк всего: ${rows.length}, показано до 200):\n${out}`;
     }
-    const content = String(body.content || '');
-    const names = (body.files || []).map(f => f.name);
-    chat.title ||= (content || names.join(', ')).slice(0, 40);
-    chat.messages.push({ role: 'user', content, files: names, sent: maskText(content, chat.map) + attached });
-    const r = await smart('/chat/completions', { model: body.model,
-      messages: [{ role: 'system', content: SYSTEM }, ...chat.messages.map(m => ({ role: m.role, content: m.sent }))] });
-    const msg = r.choices?.[0]?.message;
-    if (!msg?.content) throw fail('Модель вернула пустой ответ', 502);
-    const think = msg.reasoning_content || msg.reasoning || '';
-    chat.messages.push({ role: 'assistant', model: body.model, sent: msg.content,
-      content: unmask(msg.content, chat.map), think: unmask(String(think), chat.map) });
+    const ask = Boolean(content || attached); // только файлы без текста: сохраняем, модель не вызываем
+    const hidden = files.filter(f => !TABLE.test(f.name)).length;
+    const note = ask && hidden ? `\n\n(Пользователь приложил файлов: ${hidden}. Их содержимое тебе не передаётся.)` : '';
+    chat.title ||= (content || files.map(f => f.name).join(', ')).slice(0, 40);
+    chat.messages.push({ role: 'user', content, sent: ask ? maskText(content, chat.map) + attached + note : '',
+      files: files.map(f => ({ id: f.id, name: f.name, size: f.buf.length })) });
+    if (ask) {
+      const r = await smart('/chat/completions', { model: body.model,
+        messages: [{ role: 'system', content: SYSTEM },
+          ...chat.messages.filter(m => m.sent).map(m => ({ role: m.role, content: m.sent }))] });
+      const msg = r.choices?.[0]?.message;
+      if (!msg?.content) throw fail('Модель вернула пустой ответ', 502);
+      const think = msg.reasoning_content || msg.reasoning || '';
+      chat.messages.push({ role: 'assistant', model: body.model, sent: msg.content,
+        content: unmask(msg.content, chat.map), think: unmask(String(think), chat.map) });
+    }
+    for (const f of files) fs.writeFileSync(path.join(filesDir, f.id), f.buf, { mode: 0o600 });
     user.data.chats = [chat, ...user.data.chats.filter(c => c.id !== chat.id)]; save();
     return view(chat);
   } finally { busy.delete(user.email); }
@@ -154,6 +208,16 @@ http.createServer(async (req, res) => {
     const token = sha(req.headers.cookie?.match(/(?:^|; )sid=(\w+)/)?.[1] || '');
     const s = db.sessions[token];
     const user = s && s.until > Date.now() ? { email: s.email, data: db.users[s.email] } : null;
+    // скачивание: отдаём только файлы из чатов этого пользователя
+    if (req.method === 'GET' && url.startsWith('/api/file/')) {
+      if (!user) throw fail('Войдите в аккаунт', 401);
+      const file = stored(user.data.chats).find(f => f.id === url.slice('/api/file/'.length));
+      if (!file || !fs.existsSync(path.join(filesDir, file.id))) throw fail('Файл не найден', 404);
+      const safe = encodeURIComponent(file.name.toWellFormed()).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
+      res.writeHead(200, { 'Content-Type': IMAGES[path.extname(file.name).toLowerCase()] || 'application/octet-stream',
+        'Content-Disposition': `attachment; filename*=UTF-8''${safe}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+      return fs.createReadStream(path.join(filesDir, file.id)).on('error', () => res.destroy()).pipe(res);
+    }
     if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) throw fail('Нужен JSON', 415);
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > (user ? 30e6 : 1e4)) throw fail('Слишком большой запрос', 413); chunks.push(c); }

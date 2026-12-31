@@ -51,7 +51,7 @@ id bchat >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /usr/sbin
 mkdir -p "$APP/data"
 rm -rf "$APP/web"
 cp -a "$SRC/web" "$APP/web"
-[ -f "$APP/data/db.json" ] || [ ! -f "$SRC/data/db.json" ] || cp "$SRC/data/db.json" "$APP/data/"
+[ -f "$APP/data/db.json" ] || [ ! -d "$SRC/data" ] || cp -a "$SRC/data/." "$APP/data/"
 
 # сервер слушает только изнутри, cookie по HTTPS получает флаг Secure
 sed -i \
