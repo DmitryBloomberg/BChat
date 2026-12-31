@@ -204,3 +204,25 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
 .md table { border-collapse:collapse; font-size:14px; }
 .md th, .md td { border:1px solid #ffffff33; padding:6px 12px; text-align:left; vertical-align:top; overflow-wrap:normal; }
 .md th { background:#ffffff12; }
+
+/* правая панель с файлом */
+.chat.with-preview { grid-template-columns:260px minmax(300px,1fr) minmax(0,1.3fr); }
+.code-file header button { margin-left:6px; }
+.preview { display:flex; flex-direction:column; min-width:0; min-height:0; border-left:1px solid var(--line); background:#0c0c0e; }
+.preview.wide { position:fixed; inset:0; z-index:5; }
+.preview header, .preview nav { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line); }
+.preview header strong { flex:1; min-width:100px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
+.preview-switch { display:flex; border:1px solid var(--line); border-radius:10px; }
+.chat .preview button[aria-pressed="true"] { background:#f4f4f5; color:#000; }
+.preview-body { flex:1; min-height:0; overflow:auto; }
+.preview-body iframe { display:block; width:100%; height:100%; border:0; background:#fff; }
+.preview-body p { padding:0 14px; }
+.preview-body pre { margin:0; padding:14px; font-size:13px; line-height:1.5; }
+.preview-body table { min-width:100%; border-collapse:collapse; background:#fff; color:#111; font-size:13px; }
+.preview-body td { border:1px solid #d4d4d8; padding:5px 10px; min-width:60px; vertical-align:top; white-space:pre-wrap; }
+.preview-body tr:first-child td { font-weight:600; background:#f4f4f5; }
+@media (max-width:1100px) {
+  .preview { position:fixed; inset:0; z-index:5; padding-top:env(safe-area-inset-top); }
+  .chat.with-preview { grid-template-columns:260px minmax(0,1fr); }
+}
+@media (max-width:760px) { .chat.with-preview { grid-template-columns:minmax(0,1fr); } }

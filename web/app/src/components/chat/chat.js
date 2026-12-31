@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Star3D from "./Star3D.js";
 import Sidebar, { look } from "./Sidebar.js";
-import Answer, { rich } from "./Answer.js";
+import Answer, { rich, firstPage } from "./Answer.js";
+import Preview, { CAN_PREVIEW } from "./Preview.js";
 import { api } from "../../api";
 import logo from "./logo.png";
 import "./style.css";
@@ -30,6 +31,7 @@ export default function ChatPage({ me, onLogout }) {
   const input = useRef(null);
   const [files, setFiles] = useState([]);
   const picker = useRef(null);
+  const [preview, setPreview] = useState(null); // файл в правой панели
   const attach = (added) => {
     if ([...files, ...added].reduce((n, f) => n + f.size, 0) > MAX_BYTES) return setError("Файлы в одном сообщении: не больше 20 МБ");
     setError("");
@@ -82,6 +84,11 @@ export default function ChatPage({ me, onLogout }) {
       const data = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await toBase64(f) })));
       const chat = await api("chat", { id, content, model: settings.model, files: data });
       setChats((old) => [chat, ...old.filter((c) => c.id !== id)]);
+      const reply = chat.messages[chat.messages.length - 1];
+      if (reply?.role === "assistant") {
+        const made = reply.files?.find((f) => CAN_PREVIEW.test(f.name)) ?? firstPage(reply.content);
+        if (made) setPreview({ ...made, chat: id });
+      }
     } catch (e) {
       setError(e.message); setText(content); setFiles(attached);
     } finally {
@@ -99,20 +106,22 @@ export default function ChatPage({ me, onLogout }) {
   };
 
   useEffect(() => {
-    const esc = (e) => { if (e.key === "Escape") { setMenu(false); } };
+    const esc = (e) => { if (e.key === "Escape") { setMenu(false); setPreview(null); } };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
 
-  const select = (id) => { setActive(id); setMenu(false); };
+  const select = (id) => { setActive(id); setMenu(false); setPreview(null); };
+  // ответ из другого чата не должен открываться поверх текущего
+  const shown = preview && (!preview.chat || preview.chat === active) ? preview : null;
   const remove = (id) => {
     api("delete", { id }).catch((e) => setError(e.message));
     setChats((old) => old.filter((c) => c.id !== id));
-    if (id === active) setActive(null);
+    if (id === active) { setActive(null); setPreview(null); }
   };
 
   return (
-    <main className="chat" style={{ "--accent": model.color }}>
+    <main className={shown ? "chat with-preview" : "chat"} style={{ "--accent": model.color }}>
       <Sidebar open={menu} chats={chats} active={active} pending={wait ? { [wait.id]: true } : {}} settings={settings}
         all={all} onSettings={change} onSelect={select} onNew={() => select(null)} onDelete={remove}
         user={me} onLogout={onLogout} />
@@ -153,6 +162,8 @@ export default function ChatPage({ me, onLogout }) {
                 <div className="chat-attached">
                   {m.files.map((f, n) => !f.id
                     ? <span className="chat-file" key={n}>{f.name ?? f}</span>
+                    : CAN_PREVIEW.test(f.name)
+                    ? <button type="button" className="chat-file" key={f.id} onClick={() => setPreview(f)}>Открыть {f.name}</button>
                     : <a className="chat-file" key={f.id} href={`/api/file/${f.id}`} download={f.name} title={`Скачать «${f.name}»`}>
                         {IMAGE.test(f.name) && <img src={`/api/file/${f.id}`} alt="" />}
                         <span>⬇ {f.name}</span>
@@ -160,7 +171,7 @@ export default function ChatPage({ me, onLogout }) {
                 </div>
               )}
               {m.think && <details><summary>Размышления</summary>{m.think}</details>}
-              {m.role === "assistant" ? <Answer text={m.content} /> : rich(m.content)}
+              {m.role === "assistant" ? <Answer text={m.content} onOpen={setPreview} /> : rich(m.content)}
             </div>
           ))}
           {wait && wait.id === active && (
@@ -202,6 +213,7 @@ export default function ChatPage({ me, onLogout }) {
           <button className="chat-send" aria-label="Отправить" disabled={busy || (!text.trim() && !files.length)}>Отправить</button>
         </form>
       </section>
+      {shown && <Preview key={shown.id ?? shown.name + shown.code} file={shown} onClose={() => setPreview(null)} />}
 
     </main>
   );
