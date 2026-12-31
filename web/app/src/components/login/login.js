@@ -3,8 +3,8 @@ import Star3D from "./Star3D.js";
 import SpaceBg from "./SpaceBg.js";
 import "./style.css";
 
-// onRegister — сюда передайте функцию, которая отправляет данные на ваш сервер
-export default function RegisterPage({ onRegister }) {
+export default function RegisterPage({ onAuth }) {
+  const [login, setLogin] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -28,9 +28,7 @@ export default function RegisterPage({ onRegister }) {
 
     setStatus("loading");
     try {
-      if (!onRegister) throw new Error("Регистрация ещё не подключена к серверу");
-      await onRegister({ email, password });
-      setStatus("done");
+      await onAuth(login ? "login" : "register", { email, password });
     } catch (err) {
       setStatus("idle");
       setErrors({ form: err.message });
@@ -42,14 +40,8 @@ export default function RegisterPage({ onRegister }) {
       <section className="reg-left">
         <SpaceBg />
         <div className="reg-card">
-          {status === "done" ? (
-            <div role="status">
-              <h1>Аккаунт создан</h1>
-              <p className="reg-sub">Вы зарегистрировались с почтой {email}.</p>
-            </div>
-          ) : (
             <form onSubmit={submit} noValidate>
-              <h1>Создайте аккаунт</h1>
+              <h1>{login ? "Вход" : "Создайте аккаунт"}</h1>
               <p className="reg-sub">Нужны только почта и пароль.</p>
 
               <div className="reg-field">
@@ -61,7 +53,7 @@ export default function RegisterPage({ onRegister }) {
 
               <div className="reg-field">
                 <label htmlFor="password">Пароль</label>
-                <input id="password" type={show ? "text" : "password"} autoComplete="new-password"
+                <input id="password" type={show ? "text" : "password"} autoComplete={login ? "current-password" : "new-password"}
                   style={{ paddingRight: 90 }} value={password}
                   onChange={(e) => setPassword(e.target.value)} aria-invalid={!!errors.password} />
                 <button type="button" className="reg-toggle" onClick={() => setShow(!show)}>
@@ -77,11 +69,10 @@ export default function RegisterPage({ onRegister }) {
 
               {errors.form && <p className="reg-error" role="alert">{errors.form}</p>}
               <button className="reg-submit" disabled={status === "loading"}>
-                {status === "loading" ? "Создаём…" : "Создать аккаунт"}
+                {status === "loading" ? "Подождите…" : login ? "Войти" : "Создать аккаунт"}
               </button>
-              <p className="reg-login">Уже есть аккаунт? <a href="/login">Войти</a></p>
+              <p className="reg-login"><button type="button" className="reg-switch" onClick={() => { setLogin(!login); setErrors({}); }}>{login ? "Нет аккаунта? Создать" : "Уже есть аккаунт? Войти"}</button></p>
             </form>
-          )}
         </div>
       </section>
       <section className="reg-right">

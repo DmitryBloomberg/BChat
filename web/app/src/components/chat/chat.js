@@ -1,34 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Star3D from "./Star3D.js";
-import Sidebar, { SERVICES, MODELS } from "./Sidebar.js";
+import Sidebar, { look } from "./Sidebar.js";
+import Answer from "./Answer.js";
+import { api } from "../../api";
 import Presentation from "./Presentation.js";
 import logo from "./logo.png";
 import "./style.css";
 
 const TRIGGER = /презентаци/i; // «презентация», «презентацию» и т. д.
 const IDEAS = ["Придумай идею для проекта", "Объясни, что такое React", "Помоги написать письмо"];
-const DEFAULTS = { provider: "openrouter", model: "claude" };
+const toBase64 = (file) => new Promise((done, fail) => {
+  const r = new FileReader();
+  r.onload = () => done(r.result.split(",")[1]);
+  r.onerror = () => fail(new Error("Не удалось прочитать файл"));
+  r.readAsDataURL(file);
+});
 
-const load = (key, fallback) => {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
-  catch { return fallback; }
-};
-const save = (key, value) => {
-  try { localStorage.setItem(key, JSON.stringify(value)); }
-  catch { /* хранилище недоступно: работаем без сохранения */ }
-};
-
-// onSend(переписка, { provider, model }, файлы) должен вернуть текст ответа
-// user: { email }, onLogout() завершает сессию на вашем сервере
-const DEMO_USER = { email: "user@example.com" };
-const demoLogout = () => alert("Это демо. Подключите выход через onLogout.");
-
-export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogout }) {
-  const [chats, setChats] = useState(() => load("chats", []));
-  const [settings, setSettings] = useState(() => ({ ...DEFAULTS, ...load("chat-settings", {}) }));
+export default function ChatPage({ me, onLogout }) {
+  const [chats, setChats] = useState(me.chats);
+  const [settings, setSettings] = useState({ models: me.models, model: me.model });
+  const [all, setAll] = useState([]);
   const [active, setActive] = useState(null); // null: новый, ещё пустой чат
-  const [pending, setPending] = useState({});
-  const [errors, setErrors] = useState({});
+  const [wait, setWait] = useState(null);
+  const [error, setError] = useState("");
   const [text, setText] = useState("");
   const [menu, setMenu] = useState(false);
   const list = useRef(null);
@@ -36,20 +30,18 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
   const [deck, setDeck] = useState(false);
   const [files, setFiles] = useState([]);
   const picker = useRef(null);
-  const sent = useRef({}); // сами файлы по чатам, чтобы «Повторить» отправил их снова
   const attach = (added) => setFiles((old) => [...old, ...added]);
 
-  const messages = chats.find((c) => c.id === active)?.messages ?? [];
-  const busy = Boolean(pending[active]);
-  const error = errors[active];
-  const model = MODELS.find((m) => m.id === settings.model) ?? MODELS[0];
-  const service = SERVICES.find((s) => s.id === settings.provider) ?? SERVICES[0];
+  const busy = Boolean(wait);
+  const saved = chats.find((c) => c.id === active)?.messages ?? [];
+  const messages = wait && wait.id === active ? [...saved, wait.message] : saved;
+  const model = look(settings.model);
 
-  useEffect(() => save("chats", chats), [chats]);
-  useEffect(() => save("chat-settings", settings), [settings]);
+  useEffect(() => { api("models").then(setAll, (e) => setError(e.message)); }, []);
+  const change = (next) => { setSettings(next); api("settings", next).catch((e) => setError(e.message)); };
   useEffect(() => {
     list.current.scrollTop = list.current.scrollHeight;
-  }, [active, messages.length, busy, error]);
+  }, [active, messages.length, error]);
 
   // поле растёт вместе с текстом, предел задан в CSS через max-height
   useLayoutEffect(() => {
@@ -64,39 +56,23 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
     setText(value);
   };
 
-  // id закрепляет ответ за своим чатом, даже если открыт уже другой
-  const ask = async (id, history) => {
-    setPending((p) => ({ ...p, [id]: true }));
-    setErrors((e) => ({ ...e, [id]: "" }));
-    try {
-      const reply = onSend
-        ? await onSend(history, settings, sent.current[id] ?? [])
-        : await new Promise((done) =>
-            setTimeout(() => done(`Это демо-ответ от ${model.name}. Подключите сервер через onSend.`), 3000));
-      setChats((all) => all.map((c) => c.id === id
-        ? { ...c, messages: [...history, { role: "assistant", content: reply, model: model.id }] }
-        : c));
-    } catch (err) {
-      setErrors((e) => ({ ...e, [id]: err.message || "Не удалось получить ответ" }));
-    } finally {
-      setPending((p) => ({ ...p, [id]: false }));
-    }
-  };
-
-  const send = (value) => {
+  const send = async (value) => {
     const content = value.trim();
     if ((!content && !files.length) || busy) return;
+    if (!settings.model) return setError("Сначала отметьте модель в боковой панели");
     const id = active ?? Date.now().toString(36);
-    const names = files.map((f) => f.name);
-    const history = [...messages, { role: "user", content, files: names }];
-    sent.current[id] = files;
-    setFiles([]);
-    setChats((all) => all.some((c) => c.id === id)
-      ? all.map((c) => (c.id === id ? { ...c, messages: history } : c))
-      : [{ id, title: (content || names.join(", ")).slice(0, 40), messages: history }, ...all]);
-    setActive(id);
-    setText("");
-    ask(id, history);
+    const attached = files;
+    setWait({ id, message: { role: "user", content, files: files.map((f) => f.name) } });
+    setActive(id); setText(""); setFiles([]); setError("");
+    try {
+      const data = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await toBase64(f) })));
+      const chat = await api("chat", { id, content, model: settings.model, files: data });
+      setChats((old) => [chat, ...old.filter((c) => c.id !== id)]);
+    } catch (e) {
+      setError(e.message); setText(content); setFiles(attached);
+    } finally {
+      setWait(null);
+    }
   };
 
   const keyDown = (e) => {
@@ -116,15 +92,16 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
 
   const select = (id) => { setActive(id); setMenu(false); };
   const remove = (id) => {
-    setChats((all) => all.filter((c) => c.id !== id));
+    api("delete", { id }).catch((e) => setError(e.message));
+    setChats((old) => old.filter((c) => c.id !== id));
     if (id === active) setActive(null);
   };
 
   return (
     <main className="chat" style={{ "--accent": model.color }}>
-      <Sidebar open={menu} chats={chats} active={active} pending={pending} settings={settings}
-        onSettings={setSettings} onSelect={select} onNew={() => select(null)} onDelete={remove}
-        user={user} onLogout={onLogout} />
+      <Sidebar open={menu} chats={chats} active={active} pending={wait ? { [wait.id]: true } : {}} settings={settings}
+        all={all} onSettings={change} onSelect={select} onNew={() => select(null)} onDelete={remove}
+        user={me} onLogout={onLogout} />
       {menu && <div className="side-shade" onClick={() => setMenu(false)} />}
 
       <section className="chat-panel">
@@ -136,7 +113,11 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
             Butovsky Ai-Chat
           </h1>
           <span className="chat-badge">
-            <img src={model.logo} alt="" />{model.name}<span className="chat-service">&nbsp;в {service.name}</span>
+            <img src={model.logo} alt="" />
+            <select aria-label="Модель" value={settings.model} onChange={(e) => change({ ...settings, model: e.target.value })}>
+              {!settings.model && <option value="">Выберите модель</option>}
+              {settings.models.map((m) => <option key={m}>{m}</option>)}
+            </select>
           </span>
         </header>
 
@@ -153,22 +134,19 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
           )}
           {messages.map((m, i) => (
             <div key={`${active}-${i}`} className={`chat-msg ${m.role}`}
-              data-from={MODELS.find((x) => x.id === m.model)?.name}>
+              data-from={m.model}>
               {m.files?.map((name, n) => <span className="chat-file" key={n}>{name}</span>)}
-              {m.content}
+              {m.think && <details><summary>Размышления</summary>{m.think}</details>}
+              {m.role === "assistant" ? <Answer text={m.content} /> : m.content}
             </div>
           ))}
-          {busy && (
+          {wait && wait.id === active && (
             <div className="chat-think" role="status">
               <Star3D key={model.id} variant={model.id} strength={8} />
-              <span>{model.name} думает…</span>
+              <span>{model.name} размышляет…</span>
             </div>
           )}
-          {error && (
-            <p className="chat-error" role="alert">
-              {error} <button type="button" onClick={() => ask(active, messages)}>Повторить</button>
-            </p>
-          )}
+          {error && <p className="chat-error" role="alert">{error}</p>}
         </div>
 
         <form className="chat-form" onSubmit={(e) => { e.preventDefault(); send(text); }}
@@ -185,7 +163,7 @@ export default function ChatPage({ onSend, user = DEMO_USER, onLogout = demoLogo
               ))}
             </ul>
           )}
-          <input ref={picker} type="file" multiple hidden
+          <input ref={picker} type="file" multiple hidden accept=".xlsx,.csv,.tsv"
             onChange={(e) => { attach(Array.from(e.target.files)); e.target.value = ""; }} />
           <button type="button" className="chat-attach" aria-label="Прикрепить файл" title="Прикрепить файл"
             onClick={() => picker.current.click()}>

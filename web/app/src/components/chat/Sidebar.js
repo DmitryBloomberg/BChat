@@ -1,20 +1,21 @@
+import { useState } from "react";
 import claudeLogo from "./claude.png";
 import qwenLogo from "./qwen.png";
 import deepseekLogo from "./deepseek.png";
 import logo from "./logo.png";
 
-export const SERVICES = [
-  { id: "openrouter", name: "OpenRouter" },
-  { id: "ollama", name: "Ollama", off: true }, // временно недоступна
-];
+const LOOKS = [["claude", "#ff9b3d", claudeLogo], ["qwen", "#a78bfa", qwenLogo], ["deepseek", "#4fd8ff", deepseekLogo]];
+export const look = (name = "") => {
+  const [id, color, img] = LOOKS.find((l) => name.toLowerCase().includes(l[0])) ?? ["claude", "#ff9b3d", logo];
+  return { id, color, logo: img, name: name || "Модель" };
+};
 
-export const MODELS = [
-  { id: "claude", name: "Claude", about: "Тексты, код, рассуждения", color: "#ff9b3d", logo: claudeLogo },
-  { id: "qwen", name: "Qwen", about: "Многоязычная модель", color: "#a78bfa", logo: qwenLogo },
-  { id: "deepseek", name: "DeepSeek", about: "Математика и логика", color: "#4fd8ff", logo: deepseekLogo },
-];
-
-export default function Sidebar({ open, chats, active, pending, settings, onSettings, onSelect, onNew, onDelete, user, onLogout }) {
+export default function Sidebar({ open, chats, active, pending, settings, all, onSettings, onSelect, onNew, onDelete, user, onLogout }) {
+  const [query, setQuery] = useState("");
+  const toggle = (m) => {
+    const models = settings.models.includes(m) ? settings.models.filter((x) => x !== m) : [...settings.models, m];
+    onSettings({ models, model: models.includes(settings.model) ? settings.model : models[0] ?? "" });
+  };
   return (
     <aside className={`side ${open ? "open" : ""}`}>
       <div className="brand">
@@ -39,25 +40,11 @@ export default function Sidebar({ open, chats, active, pending, settings, onSett
       </nav>
 
       <div className="side-settings">
-        <h2>Сервис</h2>
-        <div className="seg">
-          {SERVICES.map((s) => (
-            <button type="button" key={s.id} disabled={s.off} aria-pressed={settings.provider === s.id}
-              onClick={() => onSettings({ ...settings, provider: s.id })}>
-              {s.name}
-              {s.off && <small>Временно недоступна</small>}
-            </button>
-          ))}
-        </div>
-
-        <h2>Модель</h2>
-        <div className="models">
-          {MODELS.map((m) => (
-            <button type="button" key={m.id} aria-pressed={settings.model === m.id} style={{ "--c": m.color }}
-              onClick={() => onSettings({ ...settings, model: m.id })}>
-              <img src={m.logo} alt="" />
-              <span>{m.name}<small>{m.about}</small></span>
-            </button>
+        <h2>Мои модели ({settings.models.length} из {all.length})</h2>
+        <input className="model-search" placeholder="Поиск модели" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="model-list">
+          {all.filter((m) => m.toLowerCase().includes(query.toLowerCase())).map((m) => (
+            <label key={m}><input type="checkbox" checked={settings.models.includes(m)} onChange={() => toggle(m)} />{m}</label>
           ))}
         </div>
       </div>
