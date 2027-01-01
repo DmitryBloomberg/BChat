@@ -20,11 +20,19 @@ const toBase64 = (file) => new Promise((done, fail) => {
 });
 
 export default function ChatPage({ me, onLogout }) {
+  //Тестовые настройки"
+  /*
   const [chats, setChats] = useState(me?.chats || []);
-  const [settings, setSettings] = useState({
-    models: me?.models || ["GPT-4o", "Claude 3.5"],
-    model: me?.model || "GPT-4o"
-  });
+  const [settings, setSettings] = useState({ 
+    models: me?.models || ["GPT-4o", "Claude 3.5"], 
+    model: me?.model || "GPT-4o" 
+  }); */
+
+  //Для продакшена, откючить комментарии
+
+  const [chats, setChats] = useState(me.chats);
+  const [settings, setSettings] = useState({ models: me.models, model: me.model });
+  
 
   const [all, setAll] = useState([]);
   const [active, setActive] = useState(null);
@@ -279,6 +287,13 @@ export default function ChatPage({ me, onLogout }) {
   return (
     <main className={shown ? "chat with-preview" : "chat"} style={{ "--accent": model.color }}>
 
+      {/* Продакшен */}
+      <Sidebar open={menu} chats={chats} active={active} pending={wait ? { [wait.id]: true } : {}} settings={settings}
+        all={all} onSettings={change} onSelect={select} onNew={() => select(null)} onDelete={remove} 
+        user={me} onLogout={onLogout} />
+      {menu && <div className="side-shade" onClick={() => setMenu(false)} />}
+
+      {/*
       <Sidebar
         open={menu}
         chats={chats}
@@ -294,6 +309,7 @@ export default function ChatPage({ me, onLogout }) {
         onLogout={onLogout}
       />
       {menu && <div className="side-shade" onClick={() => setMenu(false)} />}
+      */}
 
       <section className="chat-panel">
         <header className="chat-head">
