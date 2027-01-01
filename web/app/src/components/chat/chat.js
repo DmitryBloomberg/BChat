@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from 'react-router-dom';
 import Star3D from "./Star3D.js";
 import Sidebar, { look } from "./Sidebar.js";
@@ -9,7 +9,7 @@ import { api } from "../../api";
 import logo from "./logo.png";
 import "./style.css";
 
-const MAX_BYTES = 20 * 1024 * 1024; // на одно сообщение
+const MAX_BYTES = 20 * 1024 * 1024;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const TABLE = /\.(xlsx|csv|tsv)$/i;
 const toBase64 = (file) => new Promise((done, fail) => {
@@ -19,22 +19,15 @@ const toBase64 = (file) => new Promise((done, fail) => {
   r.readAsDataURL(file);
 });
 
-
 export default function ChatPage({ me, onLogout }) {
-  //Тестовые настройки"
   const [chats, setChats] = useState(me?.chats || []);
-  const [settings, setSettings] = useState({ 
-    models: me?.models || ["GPT-4o", "Claude 3.5"], 
-    model: me?.model || "GPT-4o" 
+  const [settings, setSettings] = useState({
+    models: me?.models || ["GPT-4o", "Claude 3.5"],
+    model: me?.model || "GPT-4o"
   });
 
-  //Для продакшена, откючить комментарии
-
-  //const [chats, setChats] = useState(me.chats);
-  //const [settings, setSettings] = useState({ models: me.models, model: me.model });
-
   const [all, setAll] = useState([]);
-  const [active, setActive] = useState(null); // null: новый, ещё пустой чат
+  const [active, setActive] = useState(null);
   const [wait, setWait] = useState(null);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
@@ -43,11 +36,11 @@ export default function ChatPage({ me, onLogout }) {
   const input = useRef(null);
   const [files, setFiles] = useState([]);
   const picker = useRef(null);
-  const [prompt, setPrompt] = useState(null); // номер промта в открытом окне
+  const [prompt, setPrompt] = useState(null);
+
   const take = (value) => {
     const next = text.trim() ? `${text}\n\n${value}` : value;
     setText(next); setPrompt(null);
-    // выделяем место для темы, чтобы сразу начать печатать
     setTimeout(() => {
       const from = next.lastIndexOf("[напишите тему]");
       input.current.focus();
@@ -55,20 +48,21 @@ export default function ChatPage({ me, onLogout }) {
       input.current.scrollTop = 0;
     });
   };
-  const [preview, setPreview] = useState(null); // файл в правой панели
+
+  const [preview, setPreview] = useState(null);
+
   const attach = (added) => {
-    if ([...files, ...added].reduce((n, f) => n + f.size, 0) > MAX_BYTES) return setError("Файлы в одном сообщении: не больше 20 МБ");
+    if ([...files, ...added].reduce((n, f) => n + f.size, 0) > MAX_BYTES)
+      return setError("Файлы в одном сообщении: не больше 20 МБ");
     setError("");
     setFiles((old) => [...old, ...added]);
   };
 
-  // Ctrl+V в любом месте чата прикрепляет файлы; обычный текст вставляется как раньше
   useEffect(() => {
     const paste = (e) => {
       const data = e.clipboardData;
       const added = Array.from(data?.files ?? []);
       if (!added.length) return;
-      // ячейки Excel и фрагменты Word приходят с картинкой-копией: тогда вставляем текст
       const rich = data.types.includes("text/html") || data.types.includes("text/rtf");
       if (rich && data.getData("text/plain") && added.every((f) => f.name === "image.png")) return;
       e.preventDefault();
@@ -77,6 +71,7 @@ export default function ChatPage({ me, onLogout }) {
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
   });
+
   const navigate = useNavigate();
   const busy = Boolean(wait);
   const saved = chats.find((c) => c.id === active)?.messages ?? [];
@@ -85,25 +80,159 @@ export default function ChatPage({ me, onLogout }) {
 
   useEffect(() => { api("models").then(setAll, (e) => setError(e.message)); }, []);
   const change = (next) => { setSettings(next); api("settings", next).catch((e) => setError(e.message)); };
+
   useEffect(() => {
     list.current.scrollTop = messages.length ? list.current.scrollHeight : 0;
   }, [active, messages.length, error]);
 
-  // поле растёт вместе с текстом, предел задан в CSS через max-height
   useLayoutEffect(() => {
     const el = input.current;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
 
+  // ====================== ГОЛОСОВОЙ ВВОД ======================
+  const [voice, setVoice] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [levels, setLevels] = useState(() => new Array(32).fill(0));
+  const recRef = useRef(null);
+  const streamRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const rafRef = useRef(null);
+  const voiceRef = useRef(false);
+  const transcriptRef = useRef("");
+
+  const stopVoice = useCallback((insert = true) => {
+    if (!voiceRef.current) return;
+    voiceRef.current = false;
+    setVoice(false);
+
+    if (recRef.current) { try { recRef.current.stop(); } catch {} recRef.current = null; }
+    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+    if (audioCtxRef.current) { audioCtxRef.current.close().catch(() => {}); audioCtxRef.current = null; }
+
+    if (insert) {
+      const pending = transcriptRef.current.replace(/\s+/g, " ").trim();
+      if (pending) setText((prev) => prev.trim() ? `${prev.trimEnd()} ${pending}` : pending);
+    }
+    setTranscript("");
+    transcriptRef.current = "";
+    setLevels(new Array(32).fill(0));
+  }, []);
+
+  const toggleVoice = async () => {
+    if (voiceRef.current) { stopVoice(); return; }
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return setError("Голосовой ввод не поддерживается этим браузером");
+    if (!navigator.mediaDevices?.getUserMedia) return setError("Микрофон недоступен");
+
+    setError("");
+    voiceRef.current = true;
+    setVoice(true);
+    setTranscript("");
+    transcriptRef.current = "";
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!voiceRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
+      streamRef.current = stream;
+
+      // Анализатор для волновой диаграммы
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.7;
+      src.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const bars = new Array(32).fill(0);
+      const step = Math.max(1, Math.floor(data.length / bars.length));
+
+      const tick = () => {
+        if (!voiceRef.current) return;
+        analyser.getByteFrequencyData(data);
+        for (let i = 0; i < bars.length; i++) {
+          let sum = 0;
+          for (let j = 0; j < step; j++) sum += data[i * step + j] ?? 0;
+          bars[i] = Math.min(1, (sum / step) / 140);
+        }
+        setLevels([...bars]);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+
+      // Распознавание речи
+      const rec = new SR();
+      rec.lang = "ru-RU";
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onresult = (e) => {
+        const full = Array.from(e.results)
+          .map((r) => r[0].transcript)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        transcriptRef.current = full;
+        setTranscript(full);
+      };
+
+      rec.onerror = (e) => {
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+          setError("Доступ к микрофону запрещён");
+          stopVoice();
+        }
+      };
+
+      rec.onend = () => {
+        // если пользователь не остановил — перезапускаем (continuous)
+        if (voiceRef.current) { try { rec.start(); } catch {} }
+      };
+
+      rec.start();
+      recRef.current = rec;
+    } catch (err) {
+      voiceRef.current = false;
+      setVoice(false);
+      setError("Не удалось начать запись: " + (err.message || err.name || "ошибка"));
+      if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+      if (audioCtxRef.current) { audioCtxRef.current.close().catch(() => {}); audioCtxRef.current = null; }
+      if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    }
+  };
+
+  // очистка при размонтировании
+  useEffect(() => () => {
+    voiceRef.current = false;
+    if (recRef.current) { try { recRef.current.stop(); } catch {} }
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
+    if (audioCtxRef.current) audioCtxRef.current.close().catch(() => {});
+  }, []);
+  // ===========================================================
+
   const send = async (value) => {
-    const content = value.trim();
+    let content = value.trim();
+    // Если идёт запись — останавливаем и подмешиваем распознанное
+    if (voiceRef.current) {
+      const pending = transcriptRef.current.replace(/\s+/g, " ").trim();
+      if (pending) content = content ? `${content} ${pending}` : pending;
+      stopVoice(false); // не вставляем в text, используем content напрямую
+    }
     if ((!content && !files.length) || busy) return;
-    if (!settings.model && (content || files.some((f) => TABLE.test(f.name)))) return setError("Сначала отметьте модель в боковой панели");
+    if (!settings.model && (content || files.some((f) => TABLE.test(f.name))))
+      return setError("Сначала отметьте модель в боковой панели");
+
     const id = active ?? Date.now().toString(36);
     const attached = files;
     setWait({ id, message: { role: "user", content, files: files.map((f) => ({ name: f.name })) } });
     setActive(id); setText(""); setFiles([]); setError("");
+
     try {
       const data = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await toBase64(f) })));
       const chat = await api("chat", { id, content, model: settings.model, files: data });
@@ -121,7 +250,6 @@ export default function ChatPage({ me, onLogout }) {
   };
 
   const keyDown = (e) => {
-    // на сенсорной клавиатуре Enter переносит строку, отправка кнопкой
     if (window.matchMedia?.("(pointer: coarse)").matches) return;
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -130,13 +258,17 @@ export default function ChatPage({ me, onLogout }) {
   };
 
   useEffect(() => {
-    const esc = (e) => { if (e.key === "Escape") { setMenu(false); setPreview(null); setPrompt(null); } };
+    const esc = (e) => {
+      if (e.key === "Escape") {
+        setMenu(false); setPreview(null); setPrompt(null);
+        if (voiceRef.current) stopVoice();
+      }
+    };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, []);
+  }, [stopVoice]);
 
   const select = (id) => { setActive(id); setMenu(false); setPreview(null); };
-  // ответ из другого чата не должен открываться поверх текущего
   const shown = preview && (!preview.chat || preview.chat === active) ? preview : null;
   const remove = (id) => {
     api("delete", { id }).catch((e) => setError(e.message));
@@ -147,28 +279,21 @@ export default function ChatPage({ me, onLogout }) {
   return (
     <main className={shown ? "chat with-preview" : "chat"} style={{ "--accent": model.color }}>
 
-      {/* Продакшен */}
-      {/* <Sidebar open={menu} chats={chats} active={active} pending={wait ? { [wait.id]: true } : {}} settings={settings} */}
-        {/* all={all} onSettings={change} onSelect={select} onNew={() => select(null)} onDelete={remove} */}
-        {/* user={me} onLogout={onLogout} /> */}
-      {/* {menu && <div className="side-shade" onClick={() => setMenu(false)} />} */}
-
-      <Sidebar 
-        open={menu} 
-        chats={chats} 
-        active={active} 
-        pending={wait ? { [wait.id]: true } : {}} 
+      <Sidebar
+        open={menu}
+        chats={chats}
+        active={active}
+        pending={wait ? { [wait.id]: true } : {}}
         settings={settings}
-        all={all.length ? all : ["GPT-4o", "Claude 3.5"]} 
-        onSettings={change} 
-        onSelect={select} 
-        onNew={() => select(null)} 
+        all={all.length ? all : ["GPT-4o", "Claude 3.5"]}
+        onSettings={change}
+        onSelect={select}
+        onNew={() => select(null)}
         onDelete={remove}
-        user={me?.name ? me : { name: "Тест", email: "test@example.com", login: "test" }} 
-        onLogout={onLogout} 
+        user={me?.name ? me : { name: "Тест", email: "test@example.com", login: "test" }}
+        onLogout={onLogout}
       />
       {menu && <div className="side-shade" onClick={() => setMenu(false)} />}
-
 
       <section className="chat-panel">
         <header className="chat-head">
@@ -205,8 +330,7 @@ export default function ChatPage({ me, onLogout }) {
             </div>
           )}
           {messages.map((m, i) => (
-            <div key={`${active}-${i}`} className={`chat-msg ${m.role}`}
-              data-from={m.model}>
+            <div key={`${active}-${i}`} className={`chat-msg ${m.role}`} data-from={m.model}>
               {m.files?.length > 0 && (
                 <div className="chat-attached">
                   {m.files.map((f, n) => !f.id
@@ -231,6 +355,23 @@ export default function ChatPage({ me, onLogout }) {
           )}
           {error && <p className="chat-error" role="alert">{error}</p>}
         </div>
+
+        {/* ====== Панель голосового ввода ====== */}
+        {voice && (
+          <div className="chat-voice" role="status" aria-live="polite">
+            <div className="chat-voice-bars" aria-hidden="true">
+              {levels.map((l, i) => (
+                <span key={i} style={{ height: `${Math.max(8, Math.round(l * 100))}%` }} />
+              ))}
+            </div>
+            <div className="chat-voice-text">
+              {transcript.trim() || "Говорите…"}
+            </div>
+            <button type="button" className="chat-voice-stop" onClick={() => stopVoice()} aria-label="Остановить запись">
+              Стоп
+            </button>
+          </div>
+        )}
 
         <form className="chat-form" onSubmit={(e) => { e.preventDefault(); send(text); }}
           onDragOver={(e) => e.preventDefault()}
@@ -259,10 +400,15 @@ export default function ChatPage({ me, onLogout }) {
             <textarea ref={input} rows={1} value={text} placeholder="Напишите сообщение" aria-label="Сообщение"
               onChange={(e) => setText(e.target.value)} onKeyDown={keyDown} />
           </div>
-          <button className="voice" aria-label="Отправить" title="Отправить">
-            <i class='bx bx-microphone'></i>
+          <button type="button"
+            className={`voice${voice ? " listening" : ""}`}
+            aria-label={voice ? "Остановить ввод голосом" : "Ввод голосом"}
+            title={voice ? "Остановить ввод голосом" : "Ввод голосом"}
+            onClick={toggleVoice}>
+            <i className={`bx ${voice ? "bx-stop-circle" : "bx-microphone"}`}></i>
           </button>
-          <button className="chat-send" aria-label="Отправить" title="Отправить" disabled={busy || (!text.trim() && !files.length)}>
+          <button className="chat-send" aria-label="Отправить" title="Отправить"
+            disabled={busy || (!text.trim() && !files.length && !voice)}>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
             </svg>

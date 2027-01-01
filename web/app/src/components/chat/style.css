@@ -72,7 +72,7 @@ body { margin:0; }
 .chat-input { flex:1; min-width:0; display:flex; }
 .chat-input textarea { flex:1; min-width:0; height:40px; max-height:min(160px,30vh); resize:none; padding:8px 10px;
   border:0; outline:0; background:none; color:inherit; font:16px/1.5 system-ui,sans-serif; scrollbar-width:none; }
-.chat .chat-send { height:40px; background:#f4f4f5; color:#000; }
+.chat .chat-send .voice { height:40px; background:#f4f4f5; color:#000; }
 .chat .chat-send:hover:not(:disabled) { background:#fff; }
 
 .side-shade { display:none; }
@@ -178,7 +178,7 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
 .chat-empty { max-width:100%; text-align:center; }
 @media (pointer:coarse) {
   .chat button { min-height:44px; }
-  .chat .chat-attach, .chat .chat-send { height:44px; }
+  .chat .chat-attach, .chat .chat-send .voice { height:44px; }
   .chat .chat-attach, .chat .side-del { min-width:44px; }
   .chat-input textarea { height:44px; padding:10px; }
 }
@@ -236,22 +236,11 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
 /* поле ввода без цветной обводки */
 .chat .chat-input textarea, .chat .chat-input textarea:focus { outline:none; box-shadow:none; }
 .chat .chat-form .chat-attach:focus-visible { outline-color:#ffffff80; }
-.chat .chat-send { display:grid; place-items:center; flex-shrink:0; width:40px; padding:0; border-radius:50%; }
+.chat .chat-send .voice { display:grid; place-items:center; flex-shrink:0; width:40px; padding:0; border-radius:50%; }
 @media (pointer:coarse) { .chat .chat-send { width:44px; } }
 
-.voice {
-  display:grid; 
-  place-items:center; 
-  flex-shrink:0; 
-  width:40px; 
-  padding:0; 
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  border-radius:50%;
-}
 .voice i {
-  font-size: 20px;
+  font-size: 40px;
 }
 
 /* промты */
@@ -280,4 +269,107 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
   .prompts-close { z-index:1; }
   .prompts-left { padding-top:56px; }
   .prompt-cards { grid-template-columns:minmax(0,240px); }
+}
+
+/* было (не работало):
+.chat .chat-send .voice { height:40px; background:#f4f4f5; color:#000; }
+.chat .chat-send .voice { display:grid; place-items:center; flex-shrink:0; width:40px; padding:0; border-radius:50%; }
+*/
+
+.chat .voice {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  background-color: #ebebeb;
+  color: #000;
+  transition: background .15s, transform .15s;
+}
+.chat .voice:hover:not(:disabled) { background: #fff; }
+.chat .voice:active:not(:disabled) { transform: scale(.95); }
+
+/* идёт запись — красная пульсация */
+.chat .voice.listening {
+  background: #ef4444;
+  color: #fff;
+  animation: voicePulse 1.2s ease-in-out infinite;
+}
+@keyframes voicePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .55); }
+  50%      { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+}
+
+/* убираем гигантские 40px у иконки — она должна влезать в круг */
+.voice i { font-size: 22px; line-height: 1; }
+
+@media (pointer: coarse) {
+  .chat .voice { width: 44px; height: 44px; }
+  .chat .voice i { font-size: 24px; }
+}
+
+/* ================= Голосовой ввод ================= */
+.chat-voice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100% - 24px, 720px);
+  margin: 8px auto 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #ffffff0a, #ffffff05);
+  flex-shrink: 0;
+  animation: voiceIn .2s ease-out;
+}
+
+@keyframes voiceIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.chat-voice-bars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  width: 132px;
+  flex-shrink: 0;
+}
+.chat-voice-bars span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 1px;
+  background: var(--accent, #f4f4f5);
+  transition: height .06s linear;
+}
+
+.chat-voice-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat .chat-voice-stop {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.chat .chat-voice-stop:hover { background: #ffffff12; }
+
+@media (pointer: coarse) {
+  .chat .chat-voice-stop { min-height: 36px; }
+}
+
+@media (max-width: 480px) {
+  .chat-voice { width: calc(100% - 16px); gap: 8px; padding: 8px 10px; margin: 4px auto 0; }
+  .chat-voice-bars { width: 88px; height: 28px; }
 }
