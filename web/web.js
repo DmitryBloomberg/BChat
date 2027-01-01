@@ -1,5 +1,6 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ExcelJS = require('./app/node_modules/exceljs');
+const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const build_files = require('./docs');
 const root = path.join(__dirname, '..');
 try { for (const l of fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n')) {
@@ -46,6 +47,26 @@ const stored = chats => chats.flatMap(c => c.messages.flatMap(m => m.files || []
 const fail = (message, code = 400) => Object.assign(new Error(message), { code });
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hash = (p, salt) => crypto.scryptSync(p, salt, 64).toString('hex');
+
+// Синтез голоса через Edge
+/* ---------- Озвучка через Edge TTS ---------- */
+const VOICES = new Set([
+  'ru-RU-SvetlanaNeural',
+  'ru-RU-DariyaNeural',
+  'ru-RU-DmitryNeural',
+]);
+
+async function synthesize(text, voice) {
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const result = tts.toStream(text);
+  const stream = result?.audioStream || result;     // на случай разных версий msedge-tts
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  const buf = Buffer.concat(chunks);
+  if (!buf.length) throw fail('TTS вернул пустой ответ', 502);
+  return buf;
+}
 
 /* ---------- подмена данных ---------- */
 function csv(text) {
@@ -249,7 +270,30 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) throw fail('Нужен JSON', 415);
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > (user ? 30e6 : 1e4)) throw fail('Слишком большой запрос', 413); chunks.push(c); }
-    out = await api(req, res, url, chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}, user, token);
+    //out = await api(req, res, url, chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}, user, token);
+
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+    // TTS — бинарный ответ, поэтому обрабатываем отдельно от api()
+    if (req.method === 'POST' && url === '/api/tts') {
+      if (!user) throw fail('Войдите в аккаунт', 401);
+        const text = String(body.text || '').slice(0, 20000).trim();
+        const voice = String(body.voice || 'ru-RU-SvetlanaNeural');
+      if (!text) throw fail('Пустой текст', 400);
+      if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
+
+    const audio = await synthesize(text, voice);
+
+    res.writeHead(200, {
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': audio.length,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(audio);
+    return;   // ← выходим до общего res.writeHead(JSON)
+}
+
+out = await api(req, res, url, body, user, token);
   } catch (e) { status = e.code >= 400 && e.code < 600 ? e.code : 500; out = { error: e.message }; }
   res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
 }).listen(PORT, () => console.log(`BChat: http://localhost:${PORT}`));

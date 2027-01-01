@@ -29,11 +29,17 @@ export default function VoiceChatPage({ me, onLogout }) {
   const [preview, setPreview] = useState(null);
   // ✱ Намерение пользователя: микрофон включён (по умолчанию — да)
   const [micOn, setMicOn] = useState(true);
+  // ✱ Голос Edge TTS (женский по умолчанию), сохраняется между сессиями
+  const [voice, setVoice] = useState(
+    () => (typeof localStorage !== "undefined" && localStorage.getItem("bchat.voice")) || "ru-RU-SvetlanaNeural"
+  );
 
   const recog = useRef(null);
   const list = useRef(null);
   const mutedRef = useRef(muted);
   const reqToken = useRef(0);
+  const audioRef = useRef(null);
+  const ttsAbortRef = useRef(null);
   const navigate = useNavigate();
 
   const busy = Boolean(wait);
@@ -42,7 +48,6 @@ export default function VoiceChatPage({ me, onLogout }) {
   const model = look(settings.model);
 
   const sttSupported = Boolean(SR);
-  const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
 
   useEffect(() => { mutedRef.current = muted; }, [muted]);
   useEffect(() => { api("models").then(setAll, (e) => setError(e.message)); }, []);
@@ -52,6 +57,12 @@ export default function VoiceChatPage({ me, onLogout }) {
     api("settings", next).catch((e) => setError(e.message));
   };
 
+  const changeVoice = (v) => {
+    setVoice(v);
+    try { localStorage.setItem("bchat.voice", v); } catch {}
+    if (speaking) stopSpeaking();
+  };
+
   useEffect(() => {
     list.current.scrollTop = messages.length ? list.current.scrollHeight : 0;
   }, [active, messages.length, error]);
@@ -59,31 +70,74 @@ export default function VoiceChatPage({ me, onLogout }) {
   // При размонтировании — останавливаем распознавание и озвучку
   useEffect(() => () => {
     try { recog.current?.abort(); } catch {}
-    try { window.speechSynthesis?.cancel(); } catch {}
+    stopSpeaking();
   }, []);
 
-  // ─── Речь ────────────────────────────────────────────────────────────────
+  // ─── Озвучка через Edge TTS (серверный прокси) ───────────────────────────
 
-  const speak = (text) => {
-    if (!ttsSupported || mutedRef.current) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(stripForSpeech(text));
-    utter.lang = "ru-RU";
-    const voices = window.speechSynthesis.getVoices();
-    const ru = voices.find((v) => v.lang?.toLowerCase().startsWith("ru"));
-    if (ru) utter.voice = ru;
-    utter.onstart = () => setSpeaking(true);
-    utter.onend = () => setSpeaking(false);
-    utter.onerror = () => setSpeaking(false);
+  const speak = async (text) => {
+    if (mutedRef.current) return;
+
+    stopSpeaking();
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
     // ✱ Оптимистично: не даём эффекту автослушания сработать в момент
     //   между setWait(null) и фактическим стартом озвучки.
     setSpeaking(true);
-    window.speechSynthesis.speak(utter);
+
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: stripForSpeech(text), voice }),
+        signal: controller.signal,
+        credentials: "same-origin",
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `TTS ${res.status}`);
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audioRef.current = audio;
+
+      audio.onended = () => {
+        setSpeaking(false);
+        URL.revokeObjectURL(url);
+        if (audioRef.current === audio) audioRef.current = null;
+      };
+      audio.onerror = () => {
+        setSpeaking(false);
+        URL.revokeObjectURL(url);
+        if (audioRef.current === audio) audioRef.current = null;
+      };
+
+      await audio.play();
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        console.error("TTS error:", e);
+        setError(e.message || "Ошибка озвучки");
+      }
+      setSpeaking(false);
+    } finally {
+      if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
+    }
   };
 
   const stopSpeaking = () => {
-    if (!ttsSupported) return;
-    window.speechSynthesis.cancel();
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = "";
+      audioRef.current = null;
+    }
     setSpeaking(false);
   };
 
@@ -297,6 +351,19 @@ export default function VoiceChatPage({ me, onLogout }) {
           >
             <i className={`bx ${muted ? "bx-volume-mute" : "bx-volume-full"}`}></i>
           </button>
+          <span className="chat-badge" title="Голос озвучки">
+            <i className='bx bx-microphone'></i>
+            <select
+              aria-label="Голос"
+              value={voice}
+              onChange={(e) => changeVoice(e.target.value)}
+              disabled={speaking}
+            >
+              <option value="ru-RU-SvetlanaNeural">Светлана (жен.)</option>
+              <option value="ru-RU-DariyaNeural">Дарья (жен.)</option>
+              <option value="ru-RU-DmitryNeural">Дмитрий (муж.)</option>
+            </select>
+          </span>
           <span className="chat-badge">
             <img src={model.logo} alt="" />
             <select aria-label="Модель" value={settings.model}
