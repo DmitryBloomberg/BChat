@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from 'react-router-dom';
 import Star3D from "./Star3D.js";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer, { rich, firstPage } from "./Answer.js";
@@ -18,9 +19,20 @@ const toBase64 = (file) => new Promise((done, fail) => {
   r.readAsDataURL(file);
 });
 
+
 export default function ChatPage({ me, onLogout }) {
-  const [chats, setChats] = useState(me.chats);
-  const [settings, setSettings] = useState({ models: me.models, model: me.model });
+  //Тестовые настройки"
+  const [chats, setChats] = useState(me?.chats || []);
+  const [settings, setSettings] = useState({ 
+    models: me?.models || ["GPT-4o", "Claude 3.5"], 
+    model: me?.model || "GPT-4o" 
+  });
+
+  //Для продакшена, откючить комментарии
+
+  //const [chats, setChats] = useState(me.chats);
+  //const [settings, setSettings] = useState({ models: me.models, model: me.model });
+
   const [all, setAll] = useState([]);
   const [active, setActive] = useState(null); // null: новый, ещё пустой чат
   const [wait, setWait] = useState(null);
@@ -65,7 +77,7 @@ export default function ChatPage({ me, onLogout }) {
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
   });
-
+  const navigate = useNavigate();
   const busy = Boolean(wait);
   const saved = chats.find((c) => c.id === active)?.messages ?? [];
   const messages = wait && wait.id === active ? [...saved, wait.message] : saved;
@@ -134,10 +146,29 @@ export default function ChatPage({ me, onLogout }) {
 
   return (
     <main className={shown ? "chat with-preview" : "chat"} style={{ "--accent": model.color }}>
-      <Sidebar open={menu} chats={chats} active={active} pending={wait ? { [wait.id]: true } : {}} settings={settings}
-        all={all} onSettings={change} onSelect={select} onNew={() => select(null)} onDelete={remove}
-        user={me} onLogout={onLogout} />
+
+      {/* Продакшен */}
+      {/* <Sidebar open={menu} chats={chats} active={active} pending={wait ? { [wait.id]: true } : {}} settings={settings} */}
+        {/* all={all} onSettings={change} onSelect={select} onNew={() => select(null)} onDelete={remove} */}
+        {/* user={me} onLogout={onLogout} /> */}
+      {/* {menu && <div className="side-shade" onClick={() => setMenu(false)} />} */}
+
+      <Sidebar 
+        open={menu} 
+        chats={chats} 
+        active={active} 
+        pending={wait ? { [wait.id]: true } : {}} 
+        settings={settings}
+        all={all.length ? all : ["GPT-4o", "Claude 3.5"]} 
+        onSettings={change} 
+        onSelect={select} 
+        onNew={() => select(null)} 
+        onDelete={remove}
+        user={me?.name ? me : { name: "Тест", email: "test@example.com", login: "test" }} 
+        onLogout={onLogout} 
+      />
       {menu && <div className="side-shade" onClick={() => setMenu(false)} />}
+
 
       <section className="chat-panel">
         <header className="chat-head">
@@ -147,7 +178,8 @@ export default function ChatPage({ me, onLogout }) {
             <img src={logo} alt="" className="chat-title-logo" />
             Butovsky Ai-Chat
           </h1>
-          <button type="button" className="chat-prompts" onClick={() => setPrompt(0)}>Промты</button>
+          <button type="button" className="chat-prompts" onClick={() => setPrompt(0)}>Шаблоны презентаций <i class='bx bx-slideshow'></i></button>
+          <button type="button" className="chat-prompts" onClick={() => navigate('/voice-chat')}>Голосовое общение <i class='bx bxs-microphone-alt' ></i></button>
           <span className="chat-badge">
             <img src={model.logo} alt="" />
             <select aria-label="Модель" value={settings.model} onChange={(e) => change({ ...settings, model: e.target.value })}>
@@ -227,6 +259,9 @@ export default function ChatPage({ me, onLogout }) {
             <textarea ref={input} rows={1} value={text} placeholder="Напишите сообщение" aria-label="Сообщение"
               onChange={(e) => setText(e.target.value)} onKeyDown={keyDown} />
           </div>
+          <button className="voice" aria-label="Отправить" title="Отправить">
+            <i class='bx bx-microphone'></i>
+          </button>
           <button className="chat-send" aria-label="Отправить" title="Отправить" disabled={busy || (!text.trim() && !files.length)}>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />

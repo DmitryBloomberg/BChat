@@ -1,6 +1,15 @@
 .chat { --line:#ffffff17; --muted:#ffffff80; position:fixed; inset:0; display:grid;
   grid-template-columns:260px minmax(0,1fr); grid-template-rows:minmax(0,1fr); background:#000; color:#f4f4f5;
   color-scheme:dark; font-family:system-ui,sans-serif; }
+
+.warning_text {
+  color: rgb(216, 215, 215);
+  text-align: left;
+  font-size: 13px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  font-weight: 500;
+}
+
 body { margin:0; }
 .chat *, .chat *::before, .chat *::after { box-sizing:border-box; }
 .chat button { font:inherit; font-size:14px; color:inherit; background:none; border:1px solid transparent;
@@ -229,6 +238,21 @@ a.chat-file img { display:block; max-width:min(220px,100%); max-height:160px; bo
 .chat .chat-form .chat-attach:focus-visible { outline-color:#ffffff80; }
 .chat .chat-send { display:grid; place-items:center; flex-shrink:0; width:40px; padding:0; border-radius:50%; }
 @media (pointer:coarse) { .chat .chat-send { width:44px; } }
+
+.voice {
+  display:grid; 
+  place-items:center; 
+  flex-shrink:0; 
+  width:40px; 
+  padding:0; 
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius:50%;
+}
+.voice i {
+  font-size: 20px;
+}
 
 /* промты */
 .chat .chat-prompts { border-color:var(--line); }
