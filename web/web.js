@@ -1,6 +1,6 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const ExcelJS = require('./app/node_modules/exceljs');
-const { createSpeechStreamer } = require('./tts-stream');
+const ExcelJS = require('exceljs');
+const { createSupertonicStreamer, VOICES } = require('./supertonic/stream.cjs');
 const build_files = require('./docs');
 const root = path.join(__dirname, '..');
 try { for (const l of fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n')) {
@@ -48,14 +48,11 @@ const fail = (message, code = 400) => Object.assign(new Error(message), { code }
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hash = (p, salt) => crypto.scryptSync(p, salt, 64).toString('hex');
 
-/* ---------- Озвучка через Edge TTS (полный файл + кэш + ретрай) ---------- */
-const VOICES = new Set([
-  'ru-RU-SvetlanaNeural',
-  'ru-RU-DariyaNeural',
-  'ru-RU-DmitryNeural',
-]);
-
-const streamSpeech = createSpeechStreamer();
+/* ---------- Локальная озвучка Supertonic 3 ---------- */
+// Supertonic 3 runs locally on the server.
+const streamSpeech = createSupertonicStreamer();
+// Older browser tabs may still send an Edge voice identifier.
+const normalizeVoice = v => /^ru-RU-(Svetlana|Dariya|Dmitry)Neural$/.test(v) ? 'M1' : v;
 
 /* ---------- подмена данных ---------- */
 function csv(text) {
@@ -264,7 +261,7 @@ http.createServer(async (req, res) => {
       if (!user) throw fail('Войдите в аккаунт', 401);
       const q = new URL(req.url, 'http://localhost').searchParams;
       const text = String(q.get('text') || '').slice(0, 20000).trim();
-      const voice = String(q.get('voice') || 'ru-RU-SvetlanaNeural');
+      const voice = normalizeVoice(String(q.get('voice') || 'M1'));
       if (!text) throw fail('Пустой текст', 400);
       if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
 
@@ -282,7 +279,7 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && url === '/api/tts') {
       if (!user) throw fail('Войдите в аккаунт', 401);
       const text = String(body.text || '').slice(0, 20000).trim();
-      const voice = String(body.voice || 'ru-RU-SvetlanaNeural');
+      const voice = normalizeVoice(String(body.voice || 'M1'));
       if (!text) throw fail('Пустой текст', 400);
       if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
 

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from 'react-router-dom';
 import Star3D from "./Star3D.js";
 import { playSpeech } from "./speechPlayback";
-import { speakInBrowser } from "./browserSpeech";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer, { rich, firstPage } from "./Answer.js";
 import Preview, { CAN_PREVIEW } from "./Preview.js";
@@ -31,9 +30,9 @@ export default function VoiceChatPage({ me, onLogout }) {
   const [preview, setPreview] = useState(null);
   // ✱ Намерение пользователя: микрофон включён (по умолчанию — да)
   const [micOn, setMicOn] = useState(true);
-  // ✱ Голос Edge TTS (женский по умолчанию), сохраняется между сессиями
+  // ✱ Голос Supertonic 3 (мужской по умолчанию), сохраняется между сессиями
   const [voice, setVoice] = useState(
-    () => (typeof localStorage !== "undefined" && localStorage.getItem("bchat.voice")) || "ru-RU-SvetlanaNeural"
+    () => (typeof localStorage !== "undefined" && localStorage.getItem("bchat.voice.v3")) || "M1"
   );
 
   const recog = useRef(null);
@@ -60,7 +59,7 @@ export default function VoiceChatPage({ me, onLogout }) {
 
   const changeVoice = (v) => {
     setVoice(v);
-    try { localStorage.setItem("bchat.voice", v); } catch {}
+    try { localStorage.setItem("bchat.voice.v3", v); } catch {}
     if (speaking) stopSpeaking();
   };
 
@@ -74,7 +73,7 @@ export default function VoiceChatPage({ me, onLogout }) {
     stopSpeaking();
   }, []);
 
-  // ─── Озвучка через Edge TTS (серверный прокси) ───────────────────────────
+  // ─── Озвучка через Supertonic 3 на сервере ───────────────────────────
 
   const speak = async (text) => {
     if (mutedRef.current) return;
@@ -84,13 +83,7 @@ export default function VoiceChatPage({ me, onLogout }) {
     setSpeaking(true);
     try {
       const speech = stripForSpeech(text);
-      let started = false;
-      try {
-        await playSpeech(speech, voice, controller.signal, () => { started = true; });
-      } catch (e) {
-        if (controller.signal.aborted || started) throw e;
-        await speakInBrowser(speech, controller.signal);
-      }
+      await playSpeech(speech, voice, controller.signal);
     } catch (e) {
       if (e.name !== "AbortError" && ttsAbortRef.current === controller) {
         console.error("TTS error:", e);
@@ -330,9 +323,11 @@ export default function VoiceChatPage({ me, onLogout }) {
               onChange={(e) => changeVoice(e.target.value)}
               disabled={speaking}
             >
-              <option value="ru-RU-SvetlanaNeural">Светлана (жен.)</option>
-              <option value="ru-RU-DariyaNeural">Дарья (жен.)</option>
-              <option value="ru-RU-DmitryNeural">Дмитрий (муж.)</option>
+              <option value="M1">Supertonic 3 · M1 (муж.)</option>
+              <option value="M2">Supertonic 3 · M2 (муж.)</option>
+              <option value="M3">Supertonic 3 · M3 (муж.)</option>
+              <option value="M4">Supertonic 3 · M4 (муж.)</option>
+              <option value="M5">Supertonic 3 · M5 (муж.)</option>
             </select>
           </span>
           <span className="chat-badge">

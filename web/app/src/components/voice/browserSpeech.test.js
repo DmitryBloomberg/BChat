@@ -3,7 +3,7 @@ import { speakInBrowser } from "./browserSpeech";
 beforeEach(() => {
   window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
   window.speechSynthesis = {
-    getVoices: () => [{ lang: "ru-RU", localService: true }],
+    getVoices: () => [{ name: "Pavel", lang: "ru-RU", localService: true }],
     speak: jest.fn(),
     cancel: jest.fn(),
   };

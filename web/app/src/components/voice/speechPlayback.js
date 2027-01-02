@@ -7,7 +7,7 @@ export async function playSpeech(text, voice, outerSignal, onStarted = () => {})
   if (outerSignal.aborted) cancel();
   let playbackError;
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 5000);
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 300000);
   try {
     await playStream(text, voice, controller.signal, (error) => {
       if (controller.signal.aborted) return;
@@ -15,7 +15,7 @@ export async function playSpeech(text, voice, outerSignal, onStarted = () => {})
       controller.abort();
     }, () => { clearTimeout(timer); onStarted(); });
   } catch (error) {
-    if (timedOut && !outerSignal.aborted) throw new Error("Edge TTS не ответил вовремя");
+    if (timedOut && !outerSignal.aborted) throw new Error("Supertonic не ответил вовремя");
     throw playbackError || error;
   } finally {
     clearTimeout(timer);
@@ -41,7 +41,7 @@ async function playStream(text, voice, signal, onPlaybackError, onStarted) {
   audio.addEventListener("playing", onStarted, { once: true });
   const onAudioError = () => onPlaybackError(new Error("Ошибка воспроизведения TTS"));
   audio.addEventListener("error", onAudioError);
-  const canStream = Boolean(response.body && window.MediaSource?.isTypeSupported("audio/mpeg"));
+  const canStream = Boolean(response.headers.get("content-type")?.includes("audio/mpeg") && response.body && window.MediaSource?.isTypeSupported("audio/mpeg"));
   const source = canStream ? new MediaSource() : null;
   const url = URL.createObjectURL(source || await response.blob());
   const abortError = () => new DOMException("Aborted", "AbortError");

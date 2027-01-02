@@ -1,2 +1,6 @@
 .env
 data/
+
+web/supertonic/assets/
+
+web/node_modules/

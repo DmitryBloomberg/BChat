@@ -34,8 +34,14 @@ export function speakInBrowser(text, signal) {
       utterance = new window.SpeechSynthesisUtterance(parts[index++]);
       utterance.lang = "ru-RU";
       const voices = synth.getVoices().filter(v => /^ru(?:-|_)/i.test(v.lang));
-      const voice = voices.find(v => v.localService) || voices[0];
-      if (voice) utterance.voice = voice;
+      const maleVoices = voices.filter(v => /Dmitry|Dmitri|Pavel|Maxim|Yuri|Yuriy|Alexander|Alexandr|Sergey|Sergei|Ivan|Дмитрий|Павел|Максим|Юрий|Александр|Сергей|Иван/i.test(v.name));
+      const voice = maleVoices.find(v => v.localService) || maleVoices[0];
+      if (!voice) {
+        cleanup();
+        reject(new Error("В браузере нет доступного русского мужского голоса"));
+        return;
+      }
+      utterance.voice = voice;
       utterance.onend = next;
       utterance.onerror = () => {
         cleanup();

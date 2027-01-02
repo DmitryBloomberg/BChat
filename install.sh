@@ -45,7 +45,7 @@ if [ ! -f "$SRC/web/web.js" ]; then
   SRC=/opt/bchat-src
   if [ -d "$SRC/.git" ]; then git -C "$SRC" pull --ff-only; else git clone "$REPO" "$SRC"; fi
 fi
-(cd "$SRC/web" && npm ci --no-audit --no-fund)
+(cd "$SRC/web" && npm ci --no-audit --no-fund && node supertonic/download-model.cjs)
 (cd "$SRC/web/app" && npm install --no-audit --no-fund && GENERATE_SOURCEMAP=false npm run build)
 
 id bchat >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /usr/sbin/nologin bchat
