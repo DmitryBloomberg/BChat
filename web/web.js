@@ -1,6 +1,6 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ExcelJS = require('./app/node_modules/exceljs');
-const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+const { createSpeechStreamer } = require('./tts-stream');
 const build_files = require('./docs');
 const root = path.join(__dirname, '..');
 try { for (const l of fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n')) {
@@ -55,47 +55,7 @@ const VOICES = new Set([
   'ru-RU-DmitryNeural',
 ]);
 
-const ttsCache = new Map();
-const TTS_CACHE_MAX = 100;
-
-async function synthesizeToFile(text, voice) {
-  const key = voice + '\x00' + text;
-  const cached = ttsCache.get(key);
-  if (cached) return cached;
-
-  let lastErr;
-
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    // toFile ждёт ПАПКУ, внутри которой сам создаст audio.mp3
-    const tmpDir = path.join(filesDir, `tts-${crypto.randomBytes(8).toString('hex')}`);
-    const tts = new MsEdgeTTS();
-    try {
-      fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
-      await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-
-      const result = await tts.toFile(tmpDir, text);
-      const audioFilePath = typeof result === 'string'
-        ? result
-        : (result?.audioFilePath || path.join(tmpDir, 'audio.mp3'));
-
-      const buf = fs.readFileSync(audioFilePath);
-      if (!buf.length) throw new Error('TTS вернул пустой файл');
-
-      if (ttsCache.size >= TTS_CACHE_MAX) {
-        ttsCache.delete(ttsCache.keys().next().value);
-      }
-      ttsCache.set(key, buf);
-      return buf;
-    } catch (e) {
-      lastErr = e;
-      try { tts.close?.(); } catch {}
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  }
-
-  throw fail(`Ошибка синтеза речи: ${lastErr?.message || 'unknown'}`, 502);
-}
+const streamSpeech = createSpeechStreamer();
 
 /* ---------- подмена данных ---------- */
 function csv(text) {
@@ -299,7 +259,7 @@ http.createServer(async (req, res) => {
       return fs.createReadStream(path.join(filesDir, file.id)).on('error', () => res.destroy()).pipe(res);
     }
 
-    // TTS через GET: браузер забирает готовый MP3 по <audio src="/api/tts?...">
+    // TTS через GET: передаём MP3 по мере синтеза
     if (req.method === 'GET' && url === '/api/tts') {
       if (!user) throw fail('Войдите в аккаунт', 401);
       const q = new URL(req.url, 'http://localhost').searchParams;
@@ -308,14 +268,7 @@ http.createServer(async (req, res) => {
       if (!text) throw fail('Пустой текст', 400);
       if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
 
-      const audio = await synthesizeToFile(text, voice);
-      res.writeHead(200, {
-        'Content-Type': 'audio/mpeg',
-        'Content-Length': audio.length,
-        'Cache-Control': 'private, max-age=3600',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(audio);
+      await streamSpeech(res, text, voice);
       return;
     }
 
@@ -333,14 +286,7 @@ http.createServer(async (req, res) => {
       if (!text) throw fail('Пустой текст', 400);
       if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
 
-      const audio = await synthesizeToFile(text, voice);
-      res.writeHead(200, {
-        'Content-Type': 'audio/mpeg',
-        'Content-Length': audio.length,
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(audio);
+      await streamSpeech(res, text, voice);
       return;
     }
 

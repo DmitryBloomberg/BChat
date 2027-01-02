@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from 'react-router-dom';
 import Star3D from "./Star3D.js";
+import { playSpeech } from "./speechPlayback";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer, { rich, firstPage } from "./Answer.js";
 import Preview, { CAN_PREVIEW } from "./Preview.js";
@@ -38,7 +39,6 @@ export default function VoiceChatPage({ me, onLogout }) {
   const list = useRef(null);
   const mutedRef = useRef(muted);
   const reqToken = useRef(0);
-  const audioRef = useRef(null);
   const ttsAbortRef = useRef(null);
   const navigate = useNavigate();
 
@@ -77,54 +77,22 @@ export default function VoiceChatPage({ me, onLogout }) {
 
   const speak = async (text) => {
     if (mutedRef.current) return;
-
     stopSpeaking();
-
     const controller = new AbortController();
     ttsAbortRef.current = controller;
-    // ✱ Оптимистично: не даём эффекту автослушания сработать в момент
-    //   между setWait(null) и фактическим стартом озвучки.
     setSpeaking(true);
-
     try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: stripForSpeech(text), voice }),
-        signal: controller.signal,
-        credentials: "same-origin",
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `TTS ${res.status}`);
-      }
-
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audioRef.current = audio;
-
-      audio.onended = () => {
-        setSpeaking(false);
-        URL.revokeObjectURL(url);
-        if (audioRef.current === audio) audioRef.current = null;
-      };
-      audio.onerror = () => {
-        setSpeaking(false);
-        URL.revokeObjectURL(url);
-        if (audioRef.current === audio) audioRef.current = null;
-      };
-
-      await audio.play();
+      await playSpeech(stripForSpeech(text), voice, controller.signal);
     } catch (e) {
-      if (e.name !== "AbortError") {
+      if (e.name !== "AbortError" && ttsAbortRef.current === controller) {
         console.error("TTS error:", e);
         setError(e.message || "Ошибка озвучки");
       }
-      setSpeaking(false);
     } finally {
-      if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
+      if (ttsAbortRef.current === controller) {
+        ttsAbortRef.current = null;
+        setSpeaking(false);
+      }
     }
   };
 
@@ -132,11 +100,6 @@ export default function VoiceChatPage({ me, onLogout }) {
     if (ttsAbortRef.current) {
       ttsAbortRef.current.abort();
       ttsAbortRef.current = null;
-    }
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = "";
-      audioRef.current = null;
     }
     setSpeaking(false);
   };
