@@ -131,7 +131,7 @@ const SYSTEM = [
 const view = c => ({ id: c.id, title: c.title, messages: c.messages.map(({ sent, ...m }) => m) });
 const busy = new Set();
 
-async function api(req, res, url, body, user, token) {
+async function api(req, res, url, body, user, token, progress = () => {}) {
   const route = `${req.method} ${url}`;
   const login = email => {
     const t = crypto.randomBytes(32).toString('hex');
@@ -170,6 +170,7 @@ async function api(req, res, url, body, user, token) {
   busy.add(user.email);
   let saved = false, incoming = [];
   try {
+    progress('prepare');
     const old = user.data.chats.find(c => c.id === body.id);
     const chat = structuredClone(old || { id: body.id, title: '', messages: [], map: {}, count: 0 });
     const used = new Set(Object.values(chat.map));
@@ -199,11 +200,13 @@ async function api(req, res, url, body, user, token) {
     chat.messages.push({ role: 'user', content, sent: ask ? maskText(content, chat.map) + attached + note : '',
       files: files.map(f => ({ id: f.id, name: f.name, size: f.buf.length })) });
     if (ask) {
+      progress('model');
       const r = await smart('/chat/completions', { model: body.model,
         messages: [{ role: 'system', content: SYSTEM },
           ...chat.messages.filter(m => m.sent).map(m => ({ role: m.role, content: m.sent }))] });
       const msg = r.choices?.[0]?.message;
       if (!msg?.content) throw fail('Модель вернула пустой ответ', 502);
+      progress('format');
       const think = msg.reasoning_content || msg.reasoning || '';
       const template = name => {
         const t = chat.tables[String(name).replace(/\.csv$/i, '')];
@@ -222,6 +225,7 @@ async function api(req, res, url, body, user, token) {
     }
     for (const f of files) fs.writeFileSync(path.join(filesDir, f.id), f.buf, { mode: 0o600 });
     user.data.chats = [chat, ...user.data.chats.filter(c => c.id !== chat.id)]; save(); saved = true;
+    progress('text');
     return view(chat);
   } finally {
     busy.delete(user.email);
@@ -287,6 +291,21 @@ http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'POST' && url === '/api/chat' && req.headers.accept?.includes('application/x-ndjson')) {
+      if (!user) throw fail('Войдите в аккаунт', 401);
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' });
+      res.flushHeaders();
+      const event = data => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(data) + '\n'); };
+      try {
+        const chat = await api(req, res, url, body, user, token, stage => event({ type: 'stage', stage }));
+        event({ type: 'result', chat });
+      } catch (error) {
+        event({ type: 'error', error: error.message || 'Ошибка ответа' });
+      }
+      if (!res.destroyed) res.end();
+      return;
+    }
     out = await api(req, res, url, body, user, token);
   } catch (e) { status = e.code >= 400 && e.code < 600 ? e.code : 500; out = { error: e.message }; }
   if (!res.headersSent) {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from 'react-router-dom';
 import Star3D from "./Star3D.js";
-import { playSpeech } from "./speechPlayback";
+import { requestVoiceChat, prepareSpeech, playPreparedSpeech } from "./voiceProgress";
+import AnswerProgress from "./AnswerProgress";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer, { rich, firstPage } from "./Answer.js";
 import Preview, { CAN_PREVIEW } from "./Preview.js";
@@ -21,6 +22,8 @@ export default function VoiceChatPage({ me, onLogout }) {
   const [all, setAll] = useState([]);
   const [active, setActive] = useState(null);
   const [wait, setWait] = useState(null);
+  const [activity, setActivity] = useState(null);
+  const [recording, setRecording] = useState(null);
   const [error, setError] = useState("");
   const [menu, setMenu] = useState(false);
   const [listening, setListening] = useState(false);
@@ -40,11 +43,12 @@ export default function VoiceChatPage({ me, onLogout }) {
   const mutedRef = useRef(muted);
   const reqToken = useRef(0);
   const ttsAbortRef = useRef(null);
+  const requestAbortRef = useRef(null);
   const navigate = useNavigate();
 
   const busy = Boolean(wait);
   const saved = chats.find((c) => c.id === active)?.messages ?? [];
-  const messages = wait && wait.id === active ? [...saved, wait.message] : saved;
+  const messages = wait && wait.id === active && wait.message ? [...saved, wait.message] : saved;
   const model = look(settings.model);
 
   const sttSupported = Boolean(SR);
@@ -65,25 +69,25 @@ export default function VoiceChatPage({ me, onLogout }) {
 
   useEffect(() => {
     list.current.scrollTop = messages.length ? list.current.scrollHeight : 0;
-  }, [active, messages.length, error]);
+  }, [active, messages.length, error, activity?.stage]);
 
   // При размонтировании — останавливаем распознавание и озвучку
   useEffect(() => () => {
     try { recog.current?.abort(); } catch {}
+    requestAbortRef.current?.abort();
     stopSpeaking();
   }, []);
 
   // ─── Озвучка через Supertonic 3 на сервере ───────────────────────────
 
-  const speak = async (text) => {
-    if (mutedRef.current) return;
+  const speak = async (audio, force = false) => {
+    if (mutedRef.current && !force) return;
     stopSpeaking();
     const controller = new AbortController();
     ttsAbortRef.current = controller;
     setSpeaking(true);
     try {
-      const speech = stripForSpeech(text);
-      await playSpeech(speech, voice, controller.signal);
+      await playPreparedSpeech(audio, controller.signal);
     } catch (e) {
       if (e.name !== "AbortError" && ttsAbortRef.current === controller) {
         console.error("TTS error:", e);
@@ -114,28 +118,88 @@ export default function VoiceChatPage({ me, onLogout }) {
 
     const id = active ?? Date.now().toString(36);
     const token = ++reqToken.current;
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
 
     setWait({ id, message: { role: "user", content: trimmed } });
+    setActivity({ id, stage: "prepare", failed: false });
+    setRecording(null);
     setActive(id);
     setError("");
 
     try {
-      const chat = await api("chat", { id, content: trimmed, model: settings.model, files: [] });
-      setChats((old) => [chat, ...old.filter((c) => c.id !== id)]);
+      const chat = await requestVoiceChat(
+        { id, content: trimmed, model: settings.model, files: [] }, controller.signal,
+        stage => { if (reqToken.current === token) setActivity({ id, stage, failed: false }); }
+      );
       if (reqToken.current !== token) return;
+      setChats((old) => [chat, ...old.filter((c) => c.id !== id)]);
+      setWait({ id, message: null });
 
       const reply = chat.messages[chat.messages.length - 1];
       if (reply?.role === "assistant") {
         const made = reply.files?.find((f) => CAN_PREVIEW.test(f.name)) ?? firstPage(reply.content);
         if (made) setPreview({ ...made, chat: id });
-        speak(reply.content);
+        setActivity({ id, stage: "audio", failed: false });
+        const audio = await prepareSpeech(stripForSpeech(reply.content) || "Ответ готов. Подробности доступны в чате.", voice, controller.signal);
+        if (reqToken.current !== token) return;
+        setRecording({ id, audio });
+        setActivity({ id, stage: "ready", failed: false });
+        setWait(null);
+        if (!mutedRef.current) speak(audio);
+      } else {
+        throw new Error("Сервер не вернул ответ ассистента");
       }
     } catch (e) {
-      if (reqToken.current !== token) return;
+      if (reqToken.current !== token || e.name === "AbortError") return;
+      setActivity(old => old && { ...old, failed: true });
       setError(e.message);
     } finally {
-      if (reqToken.current === token) setWait(null);
+      if (reqToken.current === token) {
+        requestAbortRef.current = null;
+        setWait(null);
+      }
     }
+  };
+
+  const retryAudio = async () => {
+    const reply = saved[saved.length - 1];
+    if (busy || !activity || reply?.role !== "assistant") return;
+    const id = activity.id;
+    const token = ++reqToken.current;
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
+    setWait({ id, message: null });
+    setActivity({ id, stage: "audio", failed: false });
+    setError("");
+    try {
+      const audio = await prepareSpeech(stripForSpeech(reply.content) || "Ответ готов. Подробности доступны в чате.", voice, controller.signal);
+      if (reqToken.current !== token) return;
+      setRecording({ id, audio });
+      setActivity({ id, stage: "ready", failed: false });
+      setWait(null);
+      if (!mutedRef.current) speak(audio);
+    } catch (e) {
+      if (reqToken.current === token && e.name !== "AbortError") {
+        setActivity({ id, stage: "audio", failed: true });
+        setError(e.message);
+      }
+    } finally {
+      if (reqToken.current === token) {
+        requestAbortRef.current = null;
+        setWait(null);
+      }
+    }
+  };
+
+  const downloadAudio = () => {
+    if (!recording) return;
+    const url = URL.createObjectURL(recording.audio);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "bchat-answer.wav";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // ─── Распознавание речи ──────────────────────────────────────────────────
@@ -235,6 +299,8 @@ export default function VoiceChatPage({ me, onLogout }) {
   // ✱ Завершение разговора: гасим всё и возвращаемся к «разговору по умолчанию»
   const endConversation = () => {
     reqToken.current++;
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
     // Снимаем обработчики — abort() не должен отправить «хвост» реплики
     if (recog.current) {
       recog.current.onend = () => {};
@@ -247,6 +313,8 @@ export default function VoiceChatPage({ me, onLogout }) {
     setTranscript("");
     setError("");
     setWait(null);
+    setActivity(null);
+    setRecording(null);
     setActive(null);
     setPreview(null);
     // ✱ По умолчанию разговор продолжается — микрофон снова включается
@@ -321,7 +389,7 @@ export default function VoiceChatPage({ me, onLogout }) {
               aria-label="Голос"
               value={voice}
               onChange={(e) => changeVoice(e.target.value)}
-              disabled={speaking}
+              disabled={speaking || busy}
             >
               <option value="M1">Supertonic 3 · M1 (муж.)</option>
               <option value="M2">Supertonic 3 · M2 (муж.)</option>
@@ -332,7 +400,7 @@ export default function VoiceChatPage({ me, onLogout }) {
           </span>
           <span className="chat-badge">
             <img src={model.logo} alt="" />
-            <select aria-label="Модель" value={settings.model}
+            <select aria-label="Модель" value={settings.model} disabled={busy}
               onChange={(e) => change({ ...settings, model: e.target.value })}>
               {!settings.model && <option value="">Выберите модель</option>}
               {settings.models.map((m) => <option key={m}>{m}</option>)}
@@ -356,12 +424,11 @@ export default function VoiceChatPage({ me, onLogout }) {
                 : rich(m.content)}
             </div>
           ))}
-          {wait && wait.id === active && (
-            <div className="chat-think" role="status">
-              <Star3D key={model.id} variant={model.id} strength={8} />
-              <span>{model.name} размышляет…</span>
-            </div>
-          )}
+          {activity && activity.id === active && <AnswerProgress key={activity.id}
+            stage={activity.stage} failed={activity.failed}
+            onReplay={recording?.id === active ? () => speak(recording.audio, true) : null}
+            onDownload={recording?.id === active ? downloadAudio : null}
+            onRetry={activity.failed && activity.stage === "audio" ? retryAudio : null} />}
           {error && <p className="chat-error" role="alert">{error}</p>}
         </div>
 
@@ -396,7 +463,7 @@ export default function VoiceChatPage({ me, onLogout }) {
             {!sttSupported
               ? "Ваш браузер не поддерживает голосовой ввод"
               : busy
-                ? `${model.name} отвечает…`
+                ? (activity?.stage === "audio" ? "Готовлю аудиозапись…" : `${model.name} формирует ответ…`)
                 : listening
                   ? "Говорите… нажмите, чтобы остановить"
                   : speaking
