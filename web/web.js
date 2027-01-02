@@ -63,16 +63,22 @@ async function synthesizeToFile(text, voice) {
   const cached = ttsCache.get(key);
   if (cached) return cached;
 
-  const tmpFile = path.join(filesDir, `tts-${crypto.randomBytes(8).toString('hex')}.mp3`);
   let lastErr;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
+    // toFile ждёт ПАПКУ, внутри которой сам создаст audio.mp3
+    const tmpDir = path.join(filesDir, `tts-${crypto.randomBytes(8).toString('hex')}`);
     const tts = new MsEdgeTTS();
     try {
+      fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
       await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-      await tts.toFile(tmpFile, text);
 
-      const buf = fs.readFileSync(tmpFile);
+      const result = await tts.toFile(tmpDir, text);
+      const audioFilePath = typeof result === 'string'
+        ? result
+        : (result?.audioFilePath || path.join(tmpDir, 'audio.mp3'));
+
+      const buf = fs.readFileSync(audioFilePath);
       if (!buf.length) throw new Error('TTS вернул пустой файл');
 
       if (ttsCache.size >= TTS_CACHE_MAX) {
@@ -84,7 +90,7 @@ async function synthesizeToFile(text, voice) {
       lastErr = e;
       try { tts.close?.(); } catch {}
     } finally {
-      fs.rmSync(tmpFile, { force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
 
