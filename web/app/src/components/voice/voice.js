@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from 'react-router-dom';
 import Star3D from "./Star3D.js";
 import { playSpeech } from "./speechPlayback";
+import { speakInBrowser } from "./browserSpeech";
 import Sidebar, { look } from "./Sidebar.js";
 import Answer, { rich, firstPage } from "./Answer.js";
 import Preview, { CAN_PREVIEW } from "./Preview.js";
@@ -82,7 +83,14 @@ export default function VoiceChatPage({ me, onLogout }) {
     ttsAbortRef.current = controller;
     setSpeaking(true);
     try {
-      await playSpeech(stripForSpeech(text), voice, controller.signal);
+      const speech = stripForSpeech(text);
+      let started = false;
+      try {
+        await playSpeech(speech, voice, controller.signal, () => { started = true; });
+      } catch (e) {
+        if (controller.signal.aborted || started) throw e;
+        await speakInBrowser(speech, controller.signal);
+      }
     } catch (e) {
       if (e.name !== "AbortError" && ttsAbortRef.current === controller) {
         console.error("TTS error:", e);

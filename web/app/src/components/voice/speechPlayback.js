@@ -1,26 +1,30 @@
 // Feed MP3 frames to the audio element as they arrive. Browsers without
 // MPEG MediaSource support still use a regular blob.
-export async function playSpeech(text, voice, outerSignal) {
+export async function playSpeech(text, voice, outerSignal, onStarted = () => {}) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   outerSignal.addEventListener("abort", cancel, { once: true });
   if (outerSignal.aborted) cancel();
   let playbackError;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 5000);
   try {
     await playStream(text, voice, controller.signal, (error) => {
       if (controller.signal.aborted) return;
       playbackError = error;
       controller.abort();
-    });
+    }, () => { clearTimeout(timer); onStarted(); });
   } catch (error) {
+    if (timedOut && !outerSignal.aborted) throw new Error("Edge TTS не ответил вовремя");
     throw playbackError || error;
   } finally {
+    clearTimeout(timer);
     outerSignal.removeEventListener("abort", cancel);
     controller.abort();
   }
 }
 
-async function playStream(text, voice, signal, onPlaybackError) {
+async function playStream(text, voice, signal, onPlaybackError, onStarted) {
   const response = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -34,6 +38,7 @@ async function playStream(text, voice, signal, onPlaybackError) {
   }
 
   const audio = new Audio();
+  audio.addEventListener("playing", onStarted, { once: true });
   const onAudioError = () => onPlaybackError(new Error("Ошибка воспроизведения TTS"));
   audio.addEventListener("error", onAudioError);
   const canStream = Boolean(response.body && window.MediaSource?.isTypeSupported("audio/mpeg"));
@@ -83,6 +88,7 @@ async function playStream(text, voice, signal, onPlaybackError) {
     if (audio.ended) return;
     await waitFor(audio, "ended");
   } finally {
+    audio.removeEventListener("playing", onStarted);
     audio.removeEventListener("error", onAudioError);
     if (reader) {
       await reader.cancel().catch(() => {});
