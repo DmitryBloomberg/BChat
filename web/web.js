@@ -48,24 +48,47 @@ const fail = (message, code = 400) => Object.assign(new Error(message), { code }
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hash = (p, salt) => crypto.scryptSync(p, salt, 64).toString('hex');
 
-// Синтез голоса через Edge
-/* ---------- Озвучка через Edge TTS ---------- */
+/* ---------- Озвучка через Edge TTS (полный файл + кэш + ретрай) ---------- */
 const VOICES = new Set([
   'ru-RU-SvetlanaNeural',
   'ru-RU-DariyaNeural',
   'ru-RU-DmitryNeural',
 ]);
 
-async function synthesize(text, voice) {
-  const tts = new MsEdgeTTS();
-  await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-  const result = tts.toStream(text);
-  const stream = result?.audioStream || result;     // на случай разных версий msedge-tts
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  const buf = Buffer.concat(chunks);
-  if (!buf.length) throw fail('TTS вернул пустой ответ', 502);
-  return buf;
+const ttsCache = new Map();
+const TTS_CACHE_MAX = 100;
+
+async function synthesizeToFile(text, voice) {
+  const key = voice + '\x00' + text;
+  const cached = ttsCache.get(key);
+  if (cached) return cached;
+
+  const tmpFile = path.join(filesDir, `tts-${crypto.randomBytes(8).toString('hex')}.mp3`);
+  let lastErr;
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const tts = new MsEdgeTTS();
+    try {
+      await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      await tts.toFile(tmpFile, text);
+
+      const buf = fs.readFileSync(tmpFile);
+      if (!buf.length) throw new Error('TTS вернул пустой файл');
+
+      if (ttsCache.size >= TTS_CACHE_MAX) {
+        ttsCache.delete(ttsCache.keys().next().value);
+      }
+      ttsCache.set(key, buf);
+      return buf;
+    } catch (e) {
+      lastErr = e;
+      try { tts.close?.(); } catch {}
+    } finally {
+      fs.rmSync(tmpFile, { force: true });
+    }
+  }
+
+  throw fail(`Ошибка синтеза речи: ${lastErr?.message || 'unknown'}`, 502);
 }
 
 /* ---------- подмена данных ---------- */
@@ -140,6 +163,7 @@ const SYSTEM = [
   'Заполнить присланную таблицу .xlsx: блок ```xlsx Название с JSON {"fill":"data1","cells":{"B2":"значение"}}. Строка 1 в dataN.csv это строка 1 на листе, первая колонка это A.',
   'Word: блок ```docx Название, внутри обычный текст: заголовки #, списки -, **жирный**, таблицы | a | b |. Без блоков кода внутри.',
   'Другие текстовые файлы (txt, csv, html, py и т. д.): блок ```расширение Название, внутри содержимое файла. PDF и PowerPoint создавать нельзя.',
+  'Ты умеешь писать код: оборачивай его в блоки ```язык … ``` (```js, ```python, ```ts и т.д.). Голосовой ассистент не читает вслух содержимое блоков кода — оно вырезается перед синтезом речи. Смело пиши код в блоках, а в обычном тексте коротко скажи словами, что делает код (например: «Вот функция проверки», «Добавил сортировку»). Не повторяй код словами и не объясняй его построчно — пояснения пиши комментариями внутри кода.',
 ].join('\n');
 const view = c => ({ id: c.id, title: c.title, messages: c.messages.map(({ sent, ...m }) => m) });
 const busy = new Set();
@@ -257,6 +281,7 @@ http.createServer(async (req, res) => {
     const token = sha(req.headers.cookie?.match(/(?:^|; )sid=(\w+)/)?.[1] || '');
     const s = db.sessions[token];
     const user = s && s.until > Date.now() ? { email: s.email, data: db.users[s.email] } : null;
+
     // скачивание: отдаём только файлы из чатов этого пользователя
     if (req.method === 'GET' && url.startsWith('/api/file/')) {
       if (!user) throw fail('Войдите в аккаунт', 401);
@@ -267,33 +292,58 @@ http.createServer(async (req, res) => {
         'Content-Disposition': `attachment; filename*=UTF-8''${safe}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
       return fs.createReadStream(path.join(filesDir, file.id)).on('error', () => res.destroy()).pipe(res);
     }
-    if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) throw fail('Нужен JSON', 415);
-    const chunks = []; let size = 0;
-    for await (const c of req) { size += c.length; if (size > (user ? 30e6 : 1e4)) throw fail('Слишком большой запрос', 413); chunks.push(c); }
-    //out = await api(req, res, url, chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}, user, token);
 
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
-    // TTS — бинарный ответ, поэтому обрабатываем отдельно от api()
-    if (req.method === 'POST' && url === '/api/tts') {
+    // TTS через GET: браузер забирает готовый MP3 по <audio src="/api/tts?...">
+    if (req.method === 'GET' && url === '/api/tts') {
       if (!user) throw fail('Войдите в аккаунт', 401);
-        const text = String(body.text || '').slice(0, 20000).trim();
-        const voice = String(body.voice || 'ru-RU-SvetlanaNeural');
+      const q = new URL(req.url, 'http://localhost').searchParams;
+      const text = String(q.get('text') || '').slice(0, 20000).trim();
+      const voice = String(q.get('voice') || 'ru-RU-SvetlanaNeural');
       if (!text) throw fail('Пустой текст', 400);
       if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
 
-    const audio = await synthesize(text, voice);
+      const audio = await synthesizeToFile(text, voice);
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': audio.length,
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(audio);
+      return;
+    }
 
-    res.writeHead(200, {
-      'Content-Type': 'audio/mpeg',
-      'Content-Length': audio.length,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(audio);
-    return;   // ← выходим до общего res.writeHead(JSON)
-}
+    if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) throw fail('Нужен JSON', 415);
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > (user ? 30e6 : 1e4)) throw fail('Слишком большой запрос', 413); chunks.push(c); }
 
-out = await api(req, res, url, body, user, token);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+
+    // Обратная совместимость для POST /api/tts
+    if (req.method === 'POST' && url === '/api/tts') {
+      if (!user) throw fail('Войдите в аккаунт', 401);
+      const text = String(body.text || '').slice(0, 20000).trim();
+      const voice = String(body.voice || 'ru-RU-SvetlanaNeural');
+      if (!text) throw fail('Пустой текст', 400);
+      if (!VOICES.has(voice)) throw fail('Неизвестный голос', 400);
+
+      const audio = await synthesizeToFile(text, voice);
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': audio.length,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(audio);
+      return;
+    }
+
+    out = await api(req, res, url, body, user, token);
   } catch (e) { status = e.code >= 400 && e.code < 600 ? e.code : 500; out = { error: e.message }; }
-  res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
+  if (!res.headersSent) {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(out));
+  } else if (!res.writableEnded) {
+    res.end();
+  }
 }).listen(PORT, () => console.log(`BChat: http://localhost:${PORT}`));
