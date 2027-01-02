@@ -1,8 +1,9 @@
 const { once } = require('events');
-const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+const { OUTPUT_FORMAT } = require('msedge-tts');
+const { EdgeTTS } = require('./edge-tts');
 
 // Store only completed responses. Bound both entry count and memory usage.
-function createSpeechStreamer({ createTts = () => new MsEdgeTTS() } = {}) {
+function createSpeechStreamer({ createTts = () => new EdgeTTS() } = {}) {
   const cache = new Map();
   const maxBytes = 32 * 1024 * 1024;
   let cacheBytes = 0;
@@ -47,7 +48,19 @@ function createSpeechStreamer({ createTts = () => new MsEdgeTTS() } = {}) {
     res.once('close', cancel);
     try {
       let lastError;
-      for (let attempt = 0; attempt < 2 && !disconnected.signal.aborted; attempt++) {
+      for (let attempt = 0; attempt < 4 && !disconnected.signal.aborted; attempt++) {
+        if (attempt > 0) {
+          // A fresh socket after a short pause helps with transient 1006 closes.
+          try {
+            await require('timers/promises').setTimeout(
+              [0, 250, 750, 1500][attempt] + Math.floor(Math.random() * 150),
+              undefined, { signal: disconnected.signal }
+            );
+          } catch (error) {
+            if (disconnected.signal.aborted) return;
+            throw error;
+          }
+        }
         const tts = activeTts = createTts();
         try {
           await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);

@@ -47,14 +47,14 @@ test('streams before synthesis finishes and caches completed audio', async () =>
   assert.equal(cached.headers['Content-Length'], 11);
 });
 
-test('retries before sending audio and reports failure after two attempts', async () => {
+test('retries before sending audio and reports failure after four attempts', async () => {
   let attempts = 0;
   const stream = createSpeechStreamer({ createTts: () => ({
     async setMetadata() { attempts++; throw new Error('offline'); },
     close() {},
   }) });
   await assert.rejects(stream(new Response(), 'hello', 'voice'), { code: 502 });
-  assert.equal(attempts, 2);
+  assert.equal(attempts, 4);
 });
 
 test('does not retry or cache a partially delivered response', async () => {
